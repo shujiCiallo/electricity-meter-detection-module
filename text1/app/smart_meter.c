@@ -38,6 +38,7 @@
 #define ALARM_BLINK_TOTAL_MS      2000U   /* 红灯闪烁总时长 */
 #define ALARM_BLINK_STEP_MS        400U   /* 红灯翻转间隔（亮/灭各 0.4s） */
 #define ALARM_BEEP_MS              500U   /* 蜂鸣时长 */
+#define BEEPER_BOOT_BEEP_MS         80U   /* 上电自检鸣叫时长(ms)，置 0 关闭 */
 
 
 /* 私有变量 *****************************************************************/
@@ -219,6 +220,12 @@ void SmartMeter_Init(void)
 	Led_Init(&led_g, LED_G_GPIO_Port, LED_G_Pin, LED_ACTIVE_LOW);
 	led_g.On(&led_g);                   /* LED_G default ON at power-up */
 	Beeper_Init(&beep, BEEP_GPIO_Port, BEEP_Pin, BEEPER_ACTIVE_HIGH);  /* 蜂鸣器默认静音；若低电平触发改为 BEEPER_ACTIVE_LOW */
+	if (BEEPER_BOOT_BEEP_MS > 0U)
+	{
+		beep.On(&beep);                          /* 上电自检鸣叫，确认蜂鸣器硬件可用 */
+		HAL_Delay(BEEPER_BOOT_BEEP_MS);
+		beep.Off(&beep);
+	}
 
 	MeterSwitch_Init(&meterSwitch);       /* 构造函数：绑定帧生成与发送方法 */
 	if (meterSwitch.On(&meterSwitch))     /* 上电默认合闸，参考 ver1111 */
