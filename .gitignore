@@ -1,0 +1,39 @@
+# 本仓库只跟踪 text1 源码；其他历史版本目录与压缩包不入库
+/2-控制调表关断及清理电量/
+/OLED(1)/
+/OLED-UI-Auto-Image - Key-DB/
+/OLED-UI-Auto-Image - Key-DB-Ver1.0/
+/OLED-UI-Auto-Image - Key-DB-Ver1.0（1111）/
+/backup_20261130/
+/build/
+/*.zip
+/*.7z
+/err_tmp.txt
+/main.c.userbak
+
+# 工作区配置与压缩包（仅保留 text1 源码）
+/.vscode/
+/.workbuddy/
+**/*.zip
+**/*.7z
+
+# 编译产物 / 中间文件
+**/build/
+**/build-cmake/
+**/*.o
+**/*.d
+**/*.crf
+**/*.axf
+**/*.elf
+**/*.hex
+**/*.map
+**/*.lst
+**/*.obj
+**/*.bak
+**/*.tmp
+**/err_tmp.txt
+
+# 编辑器/系统缓存
+**/__pycache__/
+**/.DS_Store
+**/Thumbs.db

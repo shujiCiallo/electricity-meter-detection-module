@@ -1,0 +1,21 @@
+{
+    // 本工程源码统一使用 GBK 编码（Keil AC5 编译器按 ANSI/GBK 解析，OLED 字模索引也依赖 GBK 字节）
+    "files.encoding": "gbk",
+    "files.autoGuessEncoding": false,
+    "cmake.cmakePath": "cube-cmake",
+    "cmake.configureArgs": [
+        "-DCMAKE_COMMAND=cube-cmake"
+    ],
+    "cmake.preferredGenerators": [
+        "Ninja"
+    ],
+    "stm32cube-ide-clangd.path": "cube",
+    "stm32cube-ide-clangd.arguments": [
+        "starm-clangd",
+        "--query-driver=${env:CUBE_BUNDLE_PATH}/gnu-tools-for-stm32/14.3.1+st.2/bin/arm-none-eabi-gcc*",
+        "--query-driver=${env:CUBE_BUNDLE_PATH}/gnu-tools-for-stm32/14.3.1+st.2/bin/arm-none-eabi-g++*"
+    ],
+    "emberprobe.openocdPath": "C:/OpenOCD-20240916-0.12.0/bin/openocd.exe",
+    "emberprobe.gdbPath": "C:/arm-gnu-toolchain-14.2.rel1-mingw-w64-i686-arm-none-eabi/bin/arm-none-eabi-gdb.exe",
+    "emberprobe.armToolchainPath": "C:/arm-gnu-toolchain-14.2.rel1-mingw-w64-i686-arm-none-eabi/bin"
+}

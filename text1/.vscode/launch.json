@@ -1,0 +1,13 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "EmberProbe: Debug STM32F103",
+            "type": "emberprobe",
+            "request": "launch",
+            "executable": "${workspaceFolder}/build-cmake/text1.elf",
+            "runToEntryPoint": "main",
+            "cwd": "${workspaceFolder}"
+        }
+    ]
+}

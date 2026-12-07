@@ -1,0 +1,267 @@
+/**
+  ******************************************************************************
+  * @file    smart_meter.c
+  * @brief   智能电表应用层程序
+  *          - TIM1 1ms 中断：三路按键(K1/K2/K3)状态机消抖，确认按下时置位事件标志
+  *          - main 循环：读取事件、printf 按键信息、K1(下一页) / K3(上一页)，K2 无功能
+  *          - 页面0: 学生信息   页面1: 电压/电流/总功率
+  *            页面2: 功率因素/频率/电量   页面3: image_miyan 图片
+  ******************************************************************************
+  */
+#include "smart_meter.h"
+#include "tim.h"
+#include "OLED.h"
+#include "Button.h"
+#include "LED.h"
+#include <stdlib.h>
+#include <stdio.h>
+
+
+/* 私有宏定义 ***************************************************************/
+#define PAGE_MAX        4             /* 显示页面总数 */
+
+
+/* 私有变量 *****************************************************************/
+static uint8_t  PageIndex  = 0;       /* 当前页面索引 0..PAGE_MAX-1 */
+static uint8_t  OledOk     = 0;       /* OLED 检测结果：1=检测到 0=未检测到 */
+static Button_t k1;                   /* K1(PC13)：下一页 */
+static Button_t k3;                   /* K3(PB8)：示例按键（仅打印） */
+static Button_t k2;                   /* K2(PB9)：上一页 */
+static volatile uint8_t s_keyEvents = 0;  /* 消抖确认后的按键事件位图 */
+static Led_t led_r;                  /* LED_R(PB6) */
+static Led_t led_g;                  /* LED_G(PB5) */
+
+
+/* 私有函数 *****************************************************************/
+
+/**
+  * @brief  在基准值 base 上产生 ±5% 范围内的随机跳动值
+  */
+static uint16_t Jitter(uint16_t base)
+{
+	uint16_t range = base / 20;         /* 5% */
+	return base - range + rand() % (range * 2 + 1);
+}
+
+/**
+  * @brief  页面0：学生信息
+  */
+static void Page_Student(void)
+{
+	OLED_ShowString(1, 1, "郑锦康");
+	OLED_ShowString(2, 1, "202410088101");
+}
+
+/**
+  * @brief  页面1：电压 / 电流 / 总功率（随机跳动，功率随电压电流联动）
+  */
+static void Page_Electric(void)
+{
+	char buf[22];
+	uint16_t volt = Jitter(200);                       /* 电压基准 200V */
+	uint16_t curr_mA = Jitter(5000);                   /* 电流基准 5A */
+	uint16_t power = (uint16_t)((uint32_t)volt * curr_mA / 1000);
+
+	sprintf(buf, "电压:%dV", volt);
+	OLED_ShowString(1, 1, buf);
+	sprintf(buf, "电流:%d.%02dA", curr_mA / 1000, (curr_mA % 1000) / 10);
+	OLED_ShowString(2, 1, buf);
+	sprintf(buf, "总功率:%dW", power);
+	OLED_ShowString(3, 1, buf);
+}
+
+/**
+  * @brief  页面2：功率因素 / 频率 / 电量
+  */
+static void Page_Param(void)
+{
+	char buf[22];
+	uint16_t pf = Jitter(850);                         /* 功率因素 x1000, 基准 0.850 */
+	uint16_t freq = Jitter(500);                       /* 频率 x10, 基准 50.0Hz */
+	uint16_t energy = Jitter(1234);                    /* 电量 x100, 基准 12.34kWh */
+
+	sprintf(buf, "功率因素:0.%03d", pf);
+	OLED_ShowString(1, 1, buf);
+	sprintf(buf, "频率:%d.%dHz", freq / 10, freq % 10);
+	OLED_ShowString(2, 1, buf);
+	sprintf(buf, "电量:%d.%02dkWh", energy / 100, energy % 100);
+	OLED_ShowString(3, 1, buf);
+}
+
+/**
+  * @brief  页面3：image_miyan
+  */
+static void Page_Image(void)
+{
+	OLED_ShowImage(1, 1, 128, 64, image_miyan[0]);
+}
+
+/**
+  * @brief  刷新当前页面（由 main 循环调用，避免在中断里做 I2C 操作）
+  */
+static void SmartMeter_ShowPage(void)
+{
+	if (!OledOk)
+	{
+		return;                       /* OLED 未接入，跳过显示 */
+	}
+
+	OLED_Clear();
+	switch (PageIndex)
+	{
+	case 0: Page_Student();  break;
+	case 1: Page_Electric(); break;
+	case 2: Page_Param();    break;
+	case 3: Page_Image();    break;
+	default: break;
+	}
+}
+
+
+/* 公有函数 *****************************************************************/
+
+/**
+  * @brief  应用层初始化：OLED 检测、三路按键、启动 TIM1 1ms 中断
+  */
+void SmartMeter_Init(void)
+{
+	/* USART1 已由 main() 中 MX_USART1_UART_Init() 初始化，printf 可直接使用 */
+	printf("System boot, USART1 115200 ready\r\n");
+
+	OledOk = OLED_Check();                /* 检测 OLED 设备（I2C 应答探测） */
+	srand(HAL_GetTick() ^ 0x20241008);   /* 随机种子 */
+
+	if (OledOk)
+	{
+		printf("OLED device detected\r\n");
+		OLED_Init();
+		OLED_Clear();
+	}
+	else
+	{
+		printf("OLED device NOT detected! Check wiring(SCL=PB10,SDA=PB11)\r\n");
+	}
+
+	/* 三路按键：使用 CubeMX 生成的宏，均为低电平有效（按下接地，内部上拉） */
+	Button_Init(&k1, K1_GPIO_Port, K1_Pin, BUTTON_ACTIVE_LOW);
+	Button_Init(&k3, K3_GPIO_Port, K3_Pin, BUTTON_ACTIVE_LOW);
+	Button_Init(&k2, K2_GPIO_Port, K2_Pin, BUTTON_ACTIVE_LOW);
+
+	/* 两路 LED：使用 CubeMX 生成的宏，均为低电平点亮（共阳接法） */
+	Led_Init(&led_r, LED_R_GPIO_Port, LED_R_Pin, LED_ACTIVE_LOW);
+	led_r.On(&led_r);                   /* LED_R default ON at power-up */
+	Led_Init(&led_g, LED_G_GPIO_Port, LED_G_Pin, LED_ACTIVE_LOW);
+	led_g.On(&led_g);                   /* LED_G default ON at power-up */
+
+	PageIndex = 0;
+	SmartMeter_ShowPage();                /* 上电显示第 0 页 */
+
+	HAL_TIM_Base_Start_IT(&htim1);        /* 启动 TIM1 更新中断，1ms 一次 */
+}
+
+/**
+  * @brief  读取并清除按键事件位图（main 循环调用）
+  * @retval 位图：SM_KEY_K1 / SM_KEY_K2 / SM_KEY_K3
+  */
+uint8_t SmartMeter_GetKeys(void)
+{
+	uint8_t keys;
+	uint32_t primask = __get_PRIMASK();
+
+	__disable_irq();                      /* 读-清过程关中断，防止丢事件 */
+	keys = s_keyEvents;
+	s_keyEvents = 0;
+	__set_PRIMASK(primask);
+
+	return keys;
+}
+
+/**
+  * @brief  获取当前页面索引
+  */
+uint8_t SmartMeter_GetPage(void)
+{
+	return PageIndex;
+}
+
+/**
+  * @brief  循环切换页面：delta=+1 下一页，delta=-1 上一页
+  * @note   到达边界后回绕：最后一页的下一页回到第 0 页；第 0 页的上一页到最后一页
+  */
+void SmartMeter_ChangePage(int8_t delta)
+{
+	int16_t next = (int16_t)PageIndex + delta;
+
+	if (next >= PAGE_MAX)
+	{
+		next = 0;                         /* 越过末页 -> 回到首页 */
+	}
+	else if (next < 0)
+	{
+		next = PAGE_MAX - 1;              /* 低于首页 -> 跳到末页 */
+	}
+
+	PageIndex = (uint8_t)next;
+	SmartMeter_ShowPage();
+}
+
+/**
+  * @brief  定时器更新中断回调（TIM1, 1ms 周期）
+  * @note   只做按键状态机扫描，不再定时切页、不在中断里 printf
+  */
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+{
+	uint8_t anyPressed;
+	static uint8_t lastAnyPressed = 0;
+
+	if (htim->Instance != TIM1)
+	{
+		return;
+	}
+
+	/* 每 1ms 扫描一次；只在"确认按下"的那一瞬间置位，避免按住连发 */
+	if (k1.Scan(&k1) == BUTTON_EVT_DOWN)
+	{
+		s_keyEvents |= SM_KEY_K1;
+	}
+	if (k2.Scan(&k2) == BUTTON_EVT_DOWN)
+	{
+		s_keyEvents |= SM_KEY_K2;
+	}
+	if (k3.Scan(&k3) == BUTTON_EVT_DOWN)
+	{
+		s_keyEvents |= SM_KEY_K3;
+	}
+
+	/* 任意按键按下 -> LED_R 熄灭；松开 -> LED_R 点亮（读实时电平，带缓存避免频繁写 GPIO） */
+	anyPressed = (k1.IsPressed(&k1) || k2.IsPressed(&k2) || k3.IsPressed(&k3)) ? 1 : 0;
+	if (anyPressed != lastAnyPressed)
+	{
+		lastAnyPressed = anyPressed;
+		if (anyPressed)
+		{
+			led_r.Off(&led_r);
+		}
+		else
+		{
+			led_r.On(&led_r);
+		}
+	}
+}
+
+
+/**
+  * @brief  LED 控制：绿灯翻转
+  */
+void SmartMeter_ToggleGreenLed(void)
+{
+	led_g.Toggle(&led_g);
+} 
+
+/**
+  * @brief  LED 控制：红灯翻转（保留接口，当前未使用）
+  */
+void SmartMeter_ToggleRedLed(void)
+{
+	led_r.Toggle(&led_r);
+}
