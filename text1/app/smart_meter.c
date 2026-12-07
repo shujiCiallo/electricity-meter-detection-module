@@ -56,6 +56,7 @@ static void Page_Student(void)
 static void Page_Electric(void)
 {
 	char buf[22];
+	uint32_t v, c, p;
 
 	if (!s_meterDataValid)
 	{
@@ -65,11 +66,16 @@ static void Page_Electric(void)
 		return;
 	}
 
-	sprintf(buf, "电压:%.1fV", (double)s_meterData.Voltage);
+	/* newlib-nano 不支持 %f，改为整数拆分：x10 / x100 后拆分显示 */
+	v = (uint32_t)(s_meterData.Voltage * 10.0f + 0.5f);   /* 电压 x10 */
+	c = (uint32_t)(s_meterData.Current * 100.0f + 0.5f);  /* 电流 x100 */
+	p = (uint32_t)(s_meterData.Power + 0.5f);             /* 功率取整 */
+
+	sprintf(buf, "电压:%u.%uV", (unsigned)(v / 10), (unsigned)(v % 10));
 	OLED_ShowString(1, 1, buf);
-	sprintf(buf, "电流:%.2fA", (double)s_meterData.Current);
+	sprintf(buf, "电流:%u.%02uA", (unsigned)(c / 100), (unsigned)(c % 100));
 	OLED_ShowString(2, 1, buf);
-	sprintf(buf, "功率:%.0fW", (double)s_meterData.Power);
+	sprintf(buf, "功率:%uW", (unsigned)p);
 	OLED_ShowString(3, 1, buf);
 }
 
@@ -79,6 +85,7 @@ static void Page_Electric(void)
 static void Page_Param(void)
 {
 	char buf[22];
+	uint32_t pf, f, e;
 
 	if (!s_meterDataValid)
 	{
@@ -88,11 +95,16 @@ static void Page_Param(void)
 		return;
 	}
 
-	sprintf(buf, "功率因素:%.3f", (double)s_meterData.PowerFactor);
+	/* 同样避开 %f：功率因数 x1000，频率/电量 x100 */
+	pf = (uint32_t)(s_meterData.PowerFactor * 1000.0f + 0.5f);
+	f  = (uint32_t)(s_meterData.Frequency  * 100.0f  + 0.5f);
+	e  = (uint32_t)(s_meterData.Energy     * 100.0f  + 0.5f);
+
+	sprintf(buf, "功率因素:%u.%03u", (unsigned)(pf / 1000), (unsigned)(pf % 1000));
 	OLED_ShowString(1, 1, buf);
-	sprintf(buf, "频率:%.2fHz", (double)s_meterData.Frequency);
+	sprintf(buf, "频率:%u.%02uHz", (unsigned)(f / 100), (unsigned)(f % 100));
 	OLED_ShowString(2, 1, buf);
-	sprintf(buf, "电量:%.2fkWh", (double)s_meterData.Energy);
+	sprintf(buf, "电量:%u.%02ukWh", (unsigned)(e / 100), (unsigned)(e % 100));
 	OLED_ShowString(3, 1, buf);
 	sprintf(buf, "开关状态:%d", (int)s_meterData.SwitchState);
 	OLED_ShowString(4, 1, buf);
@@ -336,9 +348,21 @@ void SmartMeter_PollMeterData(void)
 	{
 		s_meterData = data;               /* 缓存真实数据，供 OLED 页面读取 */
 		s_meterDataValid = 1;
-		printf("voltage: %.1fV, current: %.2fA, power: %.0fw, pf: %.3f, freq: %.2fHz, energy: %.2fkW/h, sw_status: %d\r\n",
-		       data.Voltage, data.Current, data.Power, data.PowerFactor,
-		       data.Frequency, data.Energy, (int)data.SwitchState);
+		{
+			uint32_t v = (uint32_t)(data.Voltage     * 10.0f  + 0.5f);
+			uint32_t c = (uint32_t)(data.Current     * 100.0f + 0.5f);
+			uint32_t w = (uint32_t)(data.Power       + 0.5f);
+			uint32_t q = (uint32_t)(data.PowerFactor * 1000.0f + 0.5f);
+			uint32_t f = (uint32_t)(data.Frequency   * 100.0f + 0.5f);
+			uint32_t e = (uint32_t)(data.Energy      * 100.0f + 0.5f);
+			printf("voltage: %u.%uV, current: %u.%02uA, power: %uw, pf: %u.%03u, freq: %u.%02uHz, energy: %u.%02ukW/h, sw_status: %d\r\n",
+			       (unsigned)(v / 10), (unsigned)(v % 10),
+			       (unsigned)(c / 100), (unsigned)(c % 100), (unsigned)w,
+			       (unsigned)(q / 1000), (unsigned)(q % 1000),
+			       (unsigned)(f / 100), (unsigned)(f % 100),
+			       (unsigned)(e / 100), (unsigned)(e % 100),
+			       (int)data.SwitchState);
+		}
 
 		SmartMeter_ShowPage();            /* 数据更新后刷新当前 OLED 页面 */
 	}
