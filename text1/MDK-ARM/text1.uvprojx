@@ -813,6 +813,16 @@
               <FileType>5</FileType>
               <FilePath>..\app\meter_switch.h</FilePath>
             </File>
+            <File>
+              <FileName>meter_rx.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\app\meter_rx.c</FilePath>
+            </File>
+            <File>
+              <FileName>meter_rx.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\app\meter_rx.h</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>

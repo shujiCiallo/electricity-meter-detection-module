@@ -23,5 +23,6 @@ void     SmartMeter_ToggleGreenLed(void);    /* 绿灯翻转（低电平点亮） */
 void     SmartMeter_ToggleRedLed(void);    /* red LED toggle (reserved) */
 bool     SmartMeter_ToggleMeterSwitch(void); /* SW3 翻转电表开关，返回命令发送是否成功 */
 bool     SmartMeter_IsMeterSwitchOn(void);   /* 读取电表开关状态 true=合闸 */
+void     SmartMeter_PollMeterData(void);     /* 周期读数据并 printf 解析结果 */
 
 #endif

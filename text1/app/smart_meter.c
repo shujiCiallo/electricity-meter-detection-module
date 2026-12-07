@@ -14,6 +14,7 @@
 #include "Button.h"
 #include "LED.h"
 #include "meter_switch.h"
+#include "meter_rx.h"
 #include <stdlib.h>
 #include <stdio.h>
 
@@ -32,6 +33,7 @@ static volatile uint8_t s_keyEvents = 0;  /* 消抖确认后的按键事件位图 */
 static Led_t led_r;                  /* LED_R(PB6) */
 static Led_t led_g;                  /* LED_G(PB5) */
 static MeterSwitch_t meterSwitch;    /* 电表开关对象，命令帧经 USART2 发送 */
+static MeterRx_t meterRx;            /* 电表回包接收对象，USART2 中断接收 */
 
 
 /* 私有函数 *****************************************************************/
@@ -165,6 +167,15 @@ void SmartMeter_Init(void)
 		printf("Meter switch ON command FAILED\r\n");
 	}
 
+	if (!MeterRx_Init(&meterRx))      /* 启动 USART2 单字节中断接收 */
+	{
+		printf("Meter RX start FAILED\r\n");
+	}
+	else
+	{
+		printf("Meter RX started\r\n");
+	}
+
 	PageIndex = 0;
 	SmartMeter_ShowPage();                /* 上电显示第 0 页 */
 
@@ -294,4 +305,31 @@ bool SmartMeter_ToggleMeterSwitch(void)
 bool SmartMeter_IsMeterSwitchOn(void)
 {
 	return meterSwitch.Get(&meterSwitch);
+}
+
+/**
+  * @brief  周期请求电表数据并打印解析结果（主循环调用）
+  * @note   每 3 秒发一次读寄存器命令，收到完整 27 字节帧后 printf
+  */
+void SmartMeter_PollMeterData(void)
+{
+	static uint32_t lastRequest = 0;
+	uint32_t now = HAL_GetTick();
+	MeterData_t data;
+
+	if ((uint32_t)(now - lastRequest) >= 3000U)
+	{
+		lastRequest = now;
+		if (!meterSwitch.Read(&meterSwitch))
+		{
+			printf("Meter read request FAILED\r\n");
+		}
+	}
+
+	if (meterRx.Take(&meterRx, &data))
+	{
+		printf("voltage: %.1fV, current: %.2fA, power: %.0fw, pf: %.3f, freq: %.2fHz, energy: %.2fkW/h, sw_status: %d\r\n",
+		       data.Voltage, data.Current, data.Power, data.PowerFactor,
+		       data.Frequency, data.Energy, (int)data.SwitchState);
+	}
 }

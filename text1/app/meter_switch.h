@@ -20,10 +20,12 @@ struct _MeterSwitch
 
     uint8_t (*BuildOnFrame)(uint8_t *buf);           /* 生成合闸命令帧，返回字节数 */
     uint8_t (*BuildOffFrame)(uint8_t *buf);          /* 生成分闸命令帧，返回字节数 */
+    uint8_t (*BuildReadFrame)(uint8_t *buf);         /* 生成读寄存器命令帧，返回字节数 */
     bool (*Send)(MeterSwitch_t *self, const uint8_t *buf, uint8_t len); /* USART2 发送 */
 
     bool (*On)(MeterSwitch_t *self);                 /* 合闸 */
     bool (*Off)(MeterSwitch_t *self);                /* 分闸 */
+    bool (*Read)(MeterSwitch_t *self);               /* 请求电表上报数据 */
     bool (*Toggle)(MeterSwitch_t *self);             /* 开/关翻转 */
     bool (*Get)(MeterSwitch_t *self);                /* 读取当前状态 */
 };

@@ -129,6 +129,8 @@ int main(void)
         printf("SW3 pressed -> meter switch command FAILED\r\n");
       }
     }
+
+    SmartMeter_PollMeterData();  /* request meter data every 3 seconds */
   }
   /* USER CODE END 3 */
 }
