@@ -4,8 +4,9 @@
   * @brief   智能电表应用层程序
   *          - TIM1 1ms 中断：三路按键(K1/K2/K3)状态机消抖，确认按下时置位事件标志
   *          - main 循环：读取事件、printf 按键信息、K1(下一页) / K2(上一页)，K3(电表开关翻转)
-  *          - 页面0: 学生信息   页面1: 电压/电流/总功率
-  *            页面2: 功率因素/频率/电量   页面3: image_miyan 图片
+  *          - 页面0: 学生信息   页面1: 电压/电流/总功率（电表真实数据）
+  *            页面2: 功率因素/频率/电量/开关状态（电表真实数据）   页面3: image_miyan 图片
+  *          - USART2 收到一帧电表数据后自动刷新当前 OLED 页面
   ******************************************************************************
   */
 #include "smart_meter.h"
@@ -34,18 +35,11 @@ static Led_t led_r;                  /* LED_R(PB6) */
 static Led_t led_g;                  /* LED_G(PB5) */
 static MeterSwitch_t meterSwitch;    /* 电表开关对象，命令帧经 USART2 发送 */
 static MeterRx_t meterRx;            /* 电表回包接收对象，USART2 中断接收 */
+static MeterData_t s_meterData;      /* 最新电表数据缓存（主循环 Take 后更新） */
+static uint8_t s_meterDataValid = 0; /* 1=已收到至少一帧有效数据 */
 
 
 /* 私有函数 *****************************************************************/
-
-/**
-  * @brief  在基准值 base 上产生 ±5% 范围内的随机跳动值
-  */
-static uint16_t Jitter(uint16_t base)
-{
-	uint16_t range = base / 20;         /* 5% */
-	return base - range + rand() % (range * 2 + 1);
-}
 
 /**
   * @brief  页面0：学生信息
@@ -57,39 +51,51 @@ static void Page_Student(void)
 }
 
 /**
-  * @brief  页面1：电压 / 电流 / 总功率（随机跳动，功率随电压电流联动）
+  * @brief  页面1：电压 / 电流 / 总功率（电表真实数据）
   */
 static void Page_Electric(void)
 {
 	char buf[22];
-	uint16_t volt = Jitter(200);                       /* 电压基准 200V */
-	uint16_t curr_mA = Jitter(5000);                   /* 电流基准 5A */
-	uint16_t power = (uint16_t)((uint32_t)volt * curr_mA / 1000);
 
-	sprintf(buf, "电压:%dV", volt);
+	if (!s_meterDataValid)
+	{
+		OLED_ShowString(1, 1, "电压:---.-V");
+		OLED_ShowString(2, 1, "电流:--.--A");
+		OLED_ShowString(3, 1, "功率:----W");
+		return;
+	}
+
+	sprintf(buf, "电压:%.1fV", (double)s_meterData.Voltage);
 	OLED_ShowString(1, 1, buf);
-	sprintf(buf, "电流:%d.%02dA", curr_mA / 1000, (curr_mA % 1000) / 10);
+	sprintf(buf, "电流:%.2fA", (double)s_meterData.Current);
 	OLED_ShowString(2, 1, buf);
-	sprintf(buf, "总功率:%dW", power);
+	sprintf(buf, "功率:%.0fW", (double)s_meterData.Power);
 	OLED_ShowString(3, 1, buf);
 }
 
 /**
-  * @brief  页面2：功率因素 / 频率 / 电量
+  * @brief  页面2：功率因素 / 频率 / 电量 / 开关状态（电表真实数据）
   */
 static void Page_Param(void)
 {
 	char buf[22];
-	uint16_t pf = Jitter(850);                         /* 功率因素 x1000, 基准 0.850 */
-	uint16_t freq = Jitter(500);                       /* 频率 x10, 基准 50.0Hz */
-	uint16_t energy = Jitter(1234);                    /* 电量 x100, 基准 12.34kWh */
 
-	sprintf(buf, "功率因素:0.%03d", pf);
+	if (!s_meterDataValid)
+	{
+		OLED_ShowString(1, 1, "功率因素: ---");
+		OLED_ShowString(2, 1, "频率:--.--Hz");
+		OLED_ShowString(3, 1, "电量:--.--kWh");
+		return;
+	}
+
+	sprintf(buf, "功率因素:%.3f", (double)s_meterData.PowerFactor);
 	OLED_ShowString(1, 1, buf);
-	sprintf(buf, "频率:%d.%dHz", freq / 10, freq % 10);
+	sprintf(buf, "频率:%.2fHz", (double)s_meterData.Frequency);
 	OLED_ShowString(2, 1, buf);
-	sprintf(buf, "电量:%d.%02dkWh", energy / 100, energy % 100);
+	sprintf(buf, "电量:%.2fkWh", (double)s_meterData.Energy);
 	OLED_ShowString(3, 1, buf);
+	sprintf(buf, "开关状态:%d", (int)s_meterData.SwitchState);
+	OLED_ShowString(4, 1, buf);
 }
 
 /**
@@ -328,8 +334,12 @@ void SmartMeter_PollMeterData(void)
 
 	if (meterRx.Take(&meterRx, &data))
 	{
+		s_meterData = data;               /* 缓存真实数据，供 OLED 页面读取 */
+		s_meterDataValid = 1;
 		printf("voltage: %.1fV, current: %.2fA, power: %.0fw, pf: %.3f, freq: %.2fHz, energy: %.2fkW/h, sw_status: %d\r\n",
 		       data.Voltage, data.Current, data.Power, data.PowerFactor,
 		       data.Frequency, data.Energy, (int)data.SwitchState);
+
+		SmartMeter_ShowPage();            /* 数据更新后刷新当前 OLED 页面 */
 	}
 }
