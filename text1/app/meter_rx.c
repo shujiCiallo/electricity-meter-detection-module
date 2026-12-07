@@ -20,6 +20,23 @@ static uint8_t s_rxByte = 0;              /* 单字节中断接收缓冲 */
 
 /* 私有函数 ------------------------------------------------------------------*/
 
+/* 开关状态特征字节：合闸 0x55 / 分闸 0xAA，归一化为 1/0 状态量 */
+static uint16_t MeterRx_DecodeSwitch(const uint8_t *src)
+{
+    uint8_t lo = src[18];
+    uint8_t hi = src[17];
+
+    if (lo == 0xAAU || hi == 0xAAU)
+    {
+        return 0U;                      /* 分闸 */
+    }
+    if (lo == 0x55U || hi == 0x55U)
+    {
+        return 1U;                      /* 合闸 */
+    }
+    return (((uint32_t)hi << 8) | lo) ? 1U : 0U;  /* 兼容其它编码：非零即合 */
+}
+
 /* 按 ver1111 bsp_DLT645_Energy_data 的偏移解析 27 字节帧 */
 static void MeterRx_Parse(const uint8_t *src, MeterData_t *out)
 {
@@ -44,8 +61,7 @@ static void MeterRx_Parse(const uint8_t *src, MeterData_t *out)
            ((uint32_t)src[15] << 8)  | (uint32_t)src[16];
     out->Energy = (float)temp * 0.01f;
 
-    temp = ((uint32_t)src[17] << 8) | src[18];
-    out->SwitchState = (uint16_t)temp;
+    out->SwitchState = MeterRx_DecodeSwitch(src);   /* 归一化状态量，不再暴露裸数值 */
 }
 
 /* 中断里喂入一个字节：状态机组包，收满后置 FrameReady */

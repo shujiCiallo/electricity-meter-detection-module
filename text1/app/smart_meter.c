@@ -106,7 +106,8 @@ static void Page_Param(void)
 	OLED_ShowString(2, 1, buf);
 	sprintf(buf, "电量:%u.%02ukWh", (unsigned)(e / 100), (unsigned)(e % 100));
 	OLED_ShowString(3, 1, buf);
-	sprintf(buf, "开关状态:%d", (int)s_meterData.SwitchState);
+	/* 开关状态是状态量：显示 ON/OFF，避免把 0x55/0xAA 打印成 85/170 等多位数字 */
+	sprintf(buf, "switch:%s", s_meterData.SwitchState ? "ON" : "OFF");
 	OLED_ShowString(4, 1, buf);
 }
 
