@@ -112,14 +112,22 @@ int main(void)
       SmartMeter_ChangePage(1);           /* SW1: next page (wrap at last) */
       printf("SW1 pressed -> page %d\r\n", SmartMeter_GetPage());
     }
-    if (keys & SM_KEY_K3)
-    {
-      SmartMeter_ChangePage(-1);          /* SW3: prev page (wrap at first) */
-      printf("SW3 pressed -> page %d\r\n", SmartMeter_GetPage());
-    }
     if (keys & SM_KEY_K2)
     {
-      printf("SW2 pressed (no function)\r\n");  /* SW2: no action */
+      SmartMeter_ChangePage(-1);          /* SW2: prev page (wrap at first) */
+      printf("SW2 pressed -> page %d\r\n", SmartMeter_GetPage());
+    }
+    if (keys & SM_KEY_K3)
+    {
+      if (SmartMeter_ToggleMeterSwitch())
+      {
+        printf("SW3 pressed -> meter switch %s\r\n",
+               SmartMeter_IsMeterSwitchOn() ? "ON" : "OFF");
+      }
+      else
+      {
+        printf("SW3 pressed -> meter switch command FAILED\r\n");
+      }
     }
   }
   /* USER CODE END 3 */

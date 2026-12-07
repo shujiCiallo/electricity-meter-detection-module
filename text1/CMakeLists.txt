@@ -31,6 +31,7 @@ add_subdirectory(cmake/stm32cubemx)
 # ------------------------------------------------------------------------------
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     app/smart_meter.c
+    app/meter_switch.c
     hardware/Button/Button.c
     hardware/LED/LED.c
     hardware/OLED/OLED.c

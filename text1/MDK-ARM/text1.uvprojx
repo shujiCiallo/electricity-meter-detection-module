@@ -803,6 +803,16 @@
               <FileType>5</FileType>
               <FilePath>..\app\smart_meter.h</FilePath>
             </File>
+            <File>
+              <FileName>meter_switch.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\app\meter_switch.c</FilePath>
+            </File>
+            <File>
+              <FileName>meter_switch.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\app\meter_switch.h</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>

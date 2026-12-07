@@ -3,7 +3,7 @@
   * @file    smart_meter.c
   * @brief   智能电表应用层程序
   *          - TIM1 1ms 中断：三路按键(K1/K2/K3)状态机消抖，确认按下时置位事件标志
-  *          - main 循环：读取事件、printf 按键信息、K1(下一页) / K3(上一页)，K2 无功能
+  *          - main 循环：读取事件、printf 按键信息、K1(下一页) / K2(上一页)，K3(电表开关翻转)
   *          - 页面0: 学生信息   页面1: 电压/电流/总功率
   *            页面2: 功率因素/频率/电量   页面3: image_miyan 图片
   ******************************************************************************
@@ -13,6 +13,7 @@
 #include "OLED.h"
 #include "Button.h"
 #include "LED.h"
+#include "meter_switch.h"
 #include <stdlib.h>
 #include <stdio.h>
 
@@ -30,6 +31,7 @@ static Button_t k2;                   /* K2(PB9)：上一页 */
 static volatile uint8_t s_keyEvents = 0;  /* 消抖确认后的按键事件位图 */
 static Led_t led_r;                  /* LED_R(PB6) */
 static Led_t led_g;                  /* LED_G(PB5) */
+static MeterSwitch_t meterSwitch;    /* 电表开关对象，命令帧经 USART2 发送 */
 
 
 /* 私有函数 *****************************************************************/
@@ -153,6 +155,16 @@ void SmartMeter_Init(void)
 	Led_Init(&led_g, LED_G_GPIO_Port, LED_G_Pin, LED_ACTIVE_LOW);
 	led_g.On(&led_g);                   /* LED_G default ON at power-up */
 
+	MeterSwitch_Init(&meterSwitch);       /* 构造函数：绑定帧生成与发送方法 */
+	if (meterSwitch.On(&meterSwitch))     /* 上电默认合闸，参考 ver1111 */
+	{
+		printf("Meter switch: ON (power-up)\r\n");
+	}
+	else
+	{
+		printf("Meter switch ON command FAILED\r\n");
+	}
+
 	PageIndex = 0;
 	SmartMeter_ShowPage();                /* 上电显示第 0 页 */
 
@@ -264,4 +276,22 @@ void SmartMeter_ToggleGreenLed(void)
 void SmartMeter_ToggleRedLed(void)
 {
 	led_r.Toggle(&led_r);
+}
+
+/**
+  * @brief  SW3：翻转电表开关（经 USART2 发分/合闸命令）
+  * @retval true=命令发送成功 false=发送失败（状态不变）
+  */
+bool SmartMeter_ToggleMeterSwitch(void)
+{
+	return meterSwitch.Toggle(&meterSwitch);
+}
+
+/**
+  * @brief  读取当前电表开关状态
+  * @retval true=合闸 false=分闸
+  */
+bool SmartMeter_IsMeterSwitchOn(void)
+{
+	return meterSwitch.Get(&meterSwitch);
 }
