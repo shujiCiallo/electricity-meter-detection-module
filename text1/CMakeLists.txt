@@ -35,6 +35,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     app/meter_rx.c
     hardware/Button/Button.c
     hardware/LED/LED.c
+    hardware/Beeper/Beeper.c
     hardware/OLED/OLED.c
     hardware/OLED/OLED_Data.c
     hardware/Serial/serial.c
@@ -47,6 +48,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     hardware/Serial
     hardware/Button
     hardware/LED
+    hardware/Beeper
 )
 
 # ------------------------------------------------------------------------------

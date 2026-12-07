@@ -67,6 +67,8 @@ void Error_Handler(void);
 #define K3_GPIO_Port GPIOB
 #define K2_Pin GPIO_PIN_9
 #define K2_GPIO_Port GPIOB
+#define BEEP_Pin GPIO_PIN_0
+#define BEEP_GPIO_Port GPIOC
 
 /* USER CODE BEGIN Private defines */
 

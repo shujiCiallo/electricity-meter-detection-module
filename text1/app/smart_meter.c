@@ -5,8 +5,10 @@
   *          - TIM1 1ms 中断：三路按键(K1/K2/K3)状态机消抖，确认按下时置位事件标志
   *          - main 循环：读取事件、printf 按键信息、K1(下一页) / K2(上一页)，K3(电表开关翻转)
   *          - 页面0: 学生信息   页面1: 电压/电流/总功率（电表真实数据）
-  *            页面2: 功率因素/频率/电量/开关状态（电表真实数据）   页面3: image_miyan 图片
+  *            页面2: 功率因素/频率/电量（电表真实数据）
+  *            页面3: 报警页（第二行 error / 正常提示，第四行开关状态）   页面4: image_miyan 图片
   *          - USART2 收到一帧电表数据后自动刷新当前 OLED 页面
+  *          - 发读指令后 10s 无回包：LED_R 闪 2s(每 0.4s 翻转) -> 蜂鸣一次 -> 强制跳报警页
   ******************************************************************************
   */
 #include "smart_meter.h"
@@ -16,12 +18,26 @@
 #include "LED.h"
 #include "meter_switch.h"
 #include "meter_rx.h"
+#include "Beeper.h"
 #include <stdlib.h>
 #include <stdio.h>
 
 
 /* 私有宏定义 ***************************************************************/
-#define PAGE_MAX        4             /* 显示页面总数 */
+#define PAGE_MAX        5             /* 显示页面总数 */
+#define PAGE_ALARM      3             /* 报警页索引 */
+
+/* 报警状态机 */
+#define ALARM_IDLE      0             /* 正常 */
+#define ALARM_BLINK     1             /* LED_R 闪烁中 */
+#define ALARM_BEEP      2             /* 蜂鸣中 */
+#define ALARM_DONE      3             /* 已报警，停留在报警页 */
+
+/* 报警时序参数（ms） */
+#define METER_REPLY_TIMEOUT_MS   10000U   /* 发读指令后 10s 无回包即报警 */
+#define ALARM_BLINK_TOTAL_MS      2000U   /* 红灯闪烁总时长 */
+#define ALARM_BLINK_STEP_MS        400U   /* 红灯翻转间隔（亮/灭各 0.4s） */
+#define ALARM_BEEP_MS              500U   /* 蜂鸣时长 */
 
 
 /* 私有变量 *****************************************************************/
@@ -37,6 +53,12 @@ static MeterSwitch_t meterSwitch;    /* 电表开关对象，命令帧经 USART2 发送 */
 static MeterRx_t meterRx;            /* 电表回包接收对象，USART2 中断接收 */
 static MeterData_t s_meterData;      /* 最新电表数据缓存（主循环 Take 后更新） */
 static uint8_t s_meterDataValid = 0; /* 1=已收到至少一帧有效数据 */
+static Beeper_t beep;                /* 蜂鸣器(PC0)，报警时鸣叫一次 */
+static volatile uint8_t s_alarmState = ALARM_IDLE;   /* 报警状态机，TIM 中断也会读取 */
+static uint32_t s_alarmStart = 0;    /* 当前报警阶段起始时刻 */
+static uint32_t s_alarmTick  = 0;    /* 红灯翻转时刻 */
+static uint8_t  s_readPending = 0;   /* 1=已发读请求，等待回包 */
+static uint32_t s_readRequestTick = 0;/* 读请求发出时刻，用于 10s 超时 */
 
 
 /* 私有函数 *****************************************************************/
@@ -80,7 +102,7 @@ static void Page_Electric(void)
 }
 
 /**
-  * @brief  页面2：功率因素 / 频率 / 电量 / 开关状态（电表真实数据）
+  * @brief  页面2：功率因素 / 频率 / 电量（电表真实数据；开关状态已移到报警页）
   */
 static void Page_Param(void)
 {
@@ -106,13 +128,33 @@ static void Page_Param(void)
 	OLED_ShowString(2, 1, buf);
 	sprintf(buf, "电量:%u.%02ukWh", (unsigned)(e / 100), (unsigned)(e % 100));
 	OLED_ShowString(3, 1, buf);
+}
+
+/**
+  * @brief  页面3：报警页（第二行显示报警状态，第四行显示开关状态）
+  * @note   报警时由 SmartMeter_PollMeterData 强制跳转到本页
+  */
+static void Page_Alarm(void)
+{
+	char buf[22];
+
+	OLED_ShowString(1, 1, "Meter Status");
+	if (s_alarmState != ALARM_IDLE)
+	{
+		OLED_ShowString(2, 1, "error");      /* 10s 无回包报警 */
+	}
+	else
+	{
+		OLED_ShowString(2, 1, "normal");
+	}
+
 	/* 开关状态是状态量：显示 ON/OFF，避免把 0x55/0xAA 打印成 85/170 等多位数字 */
 	sprintf(buf, "switch:%s", s_meterData.SwitchState ? "ON" : "OFF");
 	OLED_ShowString(4, 1, buf);
 }
 
 /**
-  * @brief  页面3：image_miyan
+  * @brief  页面4：image_miyan
   */
 static void Page_Image(void)
 {
@@ -135,7 +177,8 @@ static void SmartMeter_ShowPage(void)
 	case 0: Page_Student();  break;
 	case 1: Page_Electric(); break;
 	case 2: Page_Param();    break;
-	case 3: Page_Image();    break;
+	case 3: Page_Alarm();    break;
+	case 4: Page_Image();    break;
 	default: break;
 	}
 }
@@ -175,6 +218,7 @@ void SmartMeter_Init(void)
 	led_r.On(&led_r);                   /* LED_R default ON at power-up */
 	Led_Init(&led_g, LED_G_GPIO_Port, LED_G_Pin, LED_ACTIVE_LOW);
 	led_g.On(&led_g);                   /* LED_G default ON at power-up */
+	Beeper_Init(&beep, BEEP_GPIO_Port, BEEP_Pin, BEEPER_ACTIVE_HIGH);  /* 蜂鸣器默认静音；若低电平触发改为 BEEPER_ACTIVE_LOW */
 
 	MeterSwitch_Init(&meterSwitch);       /* 构造函数：绑定帧生成与发送方法 */
 	if (meterSwitch.On(&meterSwitch))     /* 上电默认合闸，参考 ver1111 */
@@ -275,18 +319,22 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 		s_keyEvents |= SM_KEY_K3;
 	}
 
-	/* 任意按键按下 -> LED_R 熄灭；松开 -> LED_R 点亮（读实时电平，带缓存避免频繁写 GPIO） */
-	anyPressed = (k1.IsPressed(&k1) || k2.IsPressed(&k2) || k3.IsPressed(&k3)) ? 1 : 0;
-	if (anyPressed != lastAnyPressed)
+	/* 任意按键按下 -> LED_R 熄灭；松开 -> LED_R 点亮（读实时电平，带缓存避免频繁写 GPIO）
+	   报警闪烁期间 LED_R 由报警状态机独占，跳过按键联动，避免打断闪烁 */
+	if (s_alarmState == ALARM_IDLE)
 	{
-		lastAnyPressed = anyPressed;
-		if (anyPressed)
+		anyPressed = (k1.IsPressed(&k1) || k2.IsPressed(&k2) || k3.IsPressed(&k3)) ? 1 : 0;
+		if (anyPressed != lastAnyPressed)
 		{
-			led_r.Off(&led_r);
-		}
-		else
-		{
-			led_r.On(&led_r);
+			lastAnyPressed = anyPressed;
+			if (anyPressed)
+			{
+				led_r.Off(&led_r);
+			}
+			else
+			{
+				led_r.On(&led_r);
+			}
 		}
 	}
 }
@@ -336,19 +384,31 @@ void SmartMeter_PollMeterData(void)
 	uint32_t now = HAL_GetTick();
 	MeterData_t data;
 
+	/* 每 3 秒发一次读请求；只有当前没有未完成的请求时才重新起算 10s 超时 */
 	if ((uint32_t)(now - lastRequest) >= 3000U)
 	{
 		lastRequest = now;
+		if (!s_readPending)
+		{
+			s_readPending = 1;
+			s_readRequestTick = now;         /* 本次等待的 10s 超时基准 */
+		}
 		if (!meterSwitch.Read(&meterSwitch))
 		{
 			printf("Meter read request FAILED\r\n");
 		}
 	}
 
+	/* 收到完整帧：更新缓存、清除等待标志、刷新当前页 */
 	if (meterRx.Take(&meterRx, &data))
 	{
 		s_meterData = data;               /* 缓存真实数据，供 OLED 页面读取 */
 		s_meterDataValid = 1;
+		s_readPending = 0;                /* 已回包，结束本次等待 */
+		if (s_alarmState == ALARM_DONE)
+		{
+			s_alarmState = ALARM_IDLE;     /* 数据恢复：解除报警，允许下次再报 */
+		}
 		{
 			uint32_t v = (uint32_t)(data.Voltage     * 10.0f  + 0.5f);
 			uint32_t c = (uint32_t)(data.Current     * 100.0f + 0.5f);
@@ -366,5 +426,49 @@ void SmartMeter_PollMeterData(void)
 		}
 
 		SmartMeter_ShowPage();            /* 数据更新后刷新当前 OLED 页面 */
+	}
+
+	/* 报警状态机：非阻塞，基于 1ms 系统定时器推进 */
+	switch (s_alarmState)
+	{
+	case ALARM_IDLE:
+		if (s_readPending && (uint32_t)(now - s_readRequestTick) >= METER_REPLY_TIMEOUT_MS)
+		{
+			printf("Meter timeout: no reply in 10s\r\n");
+			s_alarmState = ALARM_BLINK;
+			s_alarmStart = now;
+			s_alarmTick  = now;
+			led_r.On(&led_r);              /* 从点亮开始闪烁 */
+		}
+		break;
+
+	case ALARM_BLINK:
+		if ((uint32_t)(now - s_alarmTick) >= ALARM_BLINK_STEP_MS)
+		{
+			s_alarmTick = now;
+			led_r.Toggle(&led_r);          /* 每 0.4s 翻转一次 */
+		}
+		if ((uint32_t)(now - s_alarmStart) >= ALARM_BLINK_TOTAL_MS)
+		{
+			led_r.Off(&led_r);
+			beep.On(&beep);                /* 闪烁结束，蜂鸣一次 */
+			s_alarmState = ALARM_BEEP;
+			s_alarmStart = now;
+		}
+		break;
+
+	case ALARM_BEEP:
+		if ((uint32_t)(now - s_alarmStart) >= ALARM_BEEP_MS)
+		{
+			beep.Off(&beep);
+			PageIndex = PAGE_ALARM;        /* 强制跳转到报警页 */
+			SmartMeter_ShowPage();
+			s_alarmState = ALARM_DONE;
+		}
+		break;
+
+	case ALARM_DONE:
+	default:
+		break;                           /* 停留在报警页，直到数据恢复 */
 	}
 }
