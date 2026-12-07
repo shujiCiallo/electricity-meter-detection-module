@@ -95,12 +95,12 @@ static void Page_Param(void)
 		return;
 	}
 
-	/* 同样避开 %f：功率因数 x1000，频率/电量 x100 */
-	pf = (uint32_t)(s_meterData.PowerFactor * 1000.0f + 0.5f);
+	/* 同样避开 %f：功率因数 x100（OLED 一行放不下 3 位小数），频率/电量 x100 */
+	pf = (uint32_t)(s_meterData.PowerFactor * 100.0f + 0.5f);
 	f  = (uint32_t)(s_meterData.Frequency  * 100.0f  + 0.5f);
 	e  = (uint32_t)(s_meterData.Energy     * 100.0f  + 0.5f);
 
-	sprintf(buf, "功率因素:%u.%03u", (unsigned)(pf / 1000), (unsigned)(pf % 1000));
+	sprintf(buf, "功率因素:%u.%02u", (unsigned)(pf / 100), (unsigned)(pf % 100));
 	OLED_ShowString(1, 1, buf);
 	sprintf(buf, "频率:%u.%02uHz", (unsigned)(f / 100), (unsigned)(f % 100));
 	OLED_ShowString(2, 1, buf);
@@ -352,13 +352,13 @@ void SmartMeter_PollMeterData(void)
 			uint32_t v = (uint32_t)(data.Voltage     * 10.0f  + 0.5f);
 			uint32_t c = (uint32_t)(data.Current     * 100.0f + 0.5f);
 			uint32_t w = (uint32_t)(data.Power       + 0.5f);
-			uint32_t q = (uint32_t)(data.PowerFactor * 1000.0f + 0.5f);
+			uint32_t q = (uint32_t)(data.PowerFactor * 100.0f + 0.5f);
 			uint32_t f = (uint32_t)(data.Frequency   * 100.0f + 0.5f);
 			uint32_t e = (uint32_t)(data.Energy      * 100.0f + 0.5f);
-			printf("voltage: %u.%uV, current: %u.%02uA, power: %uw, pf: %u.%03u, freq: %u.%02uHz, energy: %u.%02ukW/h, sw_status: %d\r\n",
+			printf("voltage: %u.%uV, current: %u.%02uA, power: %uw, pf: %u.%02u, freq: %u.%02uHz, energy: %u.%02ukW/h, sw_status: %d\r\n",
 			       (unsigned)(v / 10), (unsigned)(v % 10),
 			       (unsigned)(c / 100), (unsigned)(c % 100), (unsigned)w,
-			       (unsigned)(q / 1000), (unsigned)(q % 1000),
+			       (unsigned)(q / 100), (unsigned)(q % 100),
 			       (unsigned)(f / 100), (unsigned)(f % 100),
 			       (unsigned)(e / 100), (unsigned)(e % 100),
 			       (int)data.SwitchState);
