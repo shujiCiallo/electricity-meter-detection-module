@@ -10,6 +10,7 @@
 #include "main.h"
 #include "dma.h"
 #include "i2c.h"
+#include "stm32f1xx_hal_gpio.h"
 #include "tim.h"
 #include "usart.h"
 #include "gpio.h"
@@ -87,7 +88,9 @@ int main(void)
   MX_USART1_UART_Init();
   MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
-  SmartMeter_Init();    /* app init: OLED + keys + TIM1 1ms */
+  //HAL_GPIO_WritePin(BEEP_GPIO_Port, BEEP_Pin, GPIO_PIN_SET);
+  //HAL_GPIO_WritePin(LED_G_GPIO_Port, LED_G_Pin, GPIO_PIN_RESET);
+  SmartMeter_Init();    /* app init: OLED + keys + beeper soft-PWM + TIM1 50us */
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -98,12 +101,6 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
     static uint32_t lastHeartbeat = 0;
-
-    // if (HAL_GetTick() - lastHeartbeat >= 1000U)
-    // {
-    //   lastHeartbeat = HAL_GetTick();
-    //   printf("heartbeat %lu ms\r\n", HAL_GetTick());
-    // }
 
     uint8_t keys = SmartMeter_GetKeys();   /* consume debounced key events from ISR */
 

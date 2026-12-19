@@ -2,7 +2,7 @@
   ******************************************************************************
   * @file    smart_meter.c
   * @brief   智能电表应用层程序
-  *          - TIM1 1ms 中断：三路按键(K1/K2/K3)状态机消抖，确认按下时置位事件标志
+  *          - TIM1 50us 中断：推进软件 PWM(1kHz) 蜂鸣器；每 20 个时隙(1ms)做一次三路按键消抖
   *          - main 循环：读取事件、printf 按键信息、K1(下一页) / K2(上一页)，K3(电表开关翻转)
   *          - 页面0: 学生信息   页面1: 电压/电流/总功率（电表真实数据）
   *            页面2: 功率因素/频率/电量（电表真实数据）
@@ -39,6 +39,8 @@
 #define ALARM_BLINK_STEP_MS        400U   /* 红灯翻转间隔（亮/灭各 0.4s） */
 #define ALARM_BEEP_MS              500U   /* 蜂鸣时长 */
 #define BEEPER_BOOT_BEEP_MS         80U   /* 上电自检鸣叫时长(ms)，置 0 关闭 */
+#define BEEPER_DUTY_PERCENT         10U   /* 蜂鸣器 PWM 占空比(%)：10% */
+#define TIM1_TICK_DIV_1MS           20U   /* 20 x 50us = 1ms：按键扫描节拍分频 */
 
 
 /* 私有变量 *****************************************************************/
@@ -188,7 +190,7 @@ static void SmartMeter_ShowPage(void)
 /* 公有函数 *****************************************************************/
 
 /**
-  * @brief  应用层初始化：OLED 检测、三路按键、启动 TIM1 1ms 中断
+  * @brief  应用层初始化：OLED 检测、三路按键、蜂鸣器软件 PWM、启动 TIM1 50us 中断
   */
 void SmartMeter_Init(void)
 {
@@ -219,13 +221,9 @@ void SmartMeter_Init(void)
 	led_r.On(&led_r);                   /* LED_R default ON at power-up */
 	Led_Init(&led_g, LED_G_GPIO_Port, LED_G_Pin, LED_ACTIVE_LOW);
 	led_g.On(&led_g);                   /* LED_G default ON at power-up */
-	Beeper_Init(&beep, BEEP_GPIO_Port, BEEP_Pin, BEEPER_ACTIVE_HIGH);  /* 蜂鸣器默认静音；若低电平触发改为 BEEPER_ACTIVE_LOW */
-	if (BEEPER_BOOT_BEEP_MS > 0U)
-	{
-		beep.On(&beep);                          /* 上电自检鸣叫，确认蜂鸣器硬件可用 */
-		HAL_Delay(BEEPER_BOOT_BEEP_MS);
-		beep.Off(&beep);
-	}
+	Beeper_Init(&beep, BEEP_GPIO_Port, BEEP_Pin, BEEPER_ACTIVE_HIGH);  /* PWM 有效电平=高；低电平触发改 BEEPER_ACTIVE_LOW */
+	beep.SetDuty(&beep, BEEPER_DUTY_PERCENT);    /* 设置 PWM 占空比 10% */
+	printf("Beeper: soft-PWM 1kHz, duty %u%%\r\n", (unsigned)beep.GetDuty(&beep));  /* 读取占空比回显 */
 
 	MeterSwitch_Init(&meterSwitch);       /* 构造函数：绑定帧生成与发送方法 */
 	if (meterSwitch.On(&meterSwitch))     /* 上电默认合闸，参考 ver1111 */
@@ -249,7 +247,14 @@ void SmartMeter_Init(void)
 	PageIndex = 0;
 	SmartMeter_ShowPage();                /* 上电显示第 0 页 */
 
-	HAL_TIM_Base_Start_IT(&htim1);        /* 启动 TIM1 更新中断，1ms 一次 */
+	HAL_TIM_Base_Start_IT(&htim1);        /* 启动 TIM1 更新中断：50us 时隙，软件 PWM 由此推进 */
+
+	if (BEEPER_BOOT_BEEP_MS > 0U)
+	{
+		beep.On(&beep);                    /* 上电自检：按 10% 占空比 PWM 鸣叫，确认蜂鸣器硬件可用 */
+		HAL_Delay(BEEPER_BOOT_BEEP_MS);
+		beep.Off(&beep);
+	}
 }
 
 /**
@@ -299,18 +304,30 @@ void SmartMeter_ChangePage(int8_t delta)
 }
 
 /**
-  * @brief  定时器更新中断回调（TIM1, 1ms 周期）
-  * @note   只做按键状态机扫描，不再定时切页、不在中断里 printf
+  * @brief  定时器更新中断回调（TIM1, 50us 时隙）
+  * @note   每个时隙调用 beep.Tick() 推进软件 PWM(1kHz) 蜂鸣器；
+  *         每 TIM1_TICK_DIV_1MS 个时隙(1ms)做一次按键状态机扫描；
+  *         不切页、不在中断里 printf
   */
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 {
 	uint8_t anyPressed;
 	static uint8_t lastAnyPressed = 0;
+	static uint8_t slotCount = 0;
 
 	if (htim->Instance != TIM1)
 	{
 		return;
 	}
+
+	beep.Tick(&beep);                    /* 50us 时隙：软件 PWM 步进（1kHz，占空比 10%） */
+
+	slotCount++;
+	if (slotCount < TIM1_TICK_DIV_1MS)   /* 1ms 节拍未到，继续返回 */
+	{
+		return;
+	}
+	slotCount = 0;
 
 	/* 每 1ms 扫描一次；只在"确认按下"的那一瞬间置位，避免按住连发 */
 	if (k1.Scan(&k1) == BUTTON_EVT_DOWN)
