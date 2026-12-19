@@ -233,6 +233,14 @@ void OLED_Update(void)
 }
 
 /**
+  * @brief  标记显存有变化（供 LVGL 等直接改写 OLED_DisplayBuf 的模块调用）
+  */
+void OLED_MarkDirty(void)
+{
+    s_oledDirty = 1U;
+}
+
+/**
   * @brief  发送显存变化并等待 DMA 完成（供 LVGL 同步刷新等场景使用）
   * @note   最多等待 100ms 防止 I2C 异常时卡死；若期间有新脏标志会补发一次
   */

@@ -18,8 +18,8 @@
 #define METER_UI_USE_LVGL      1
 #endif
 
-#define METER_UI_PAGE_MAX      4U   /* 显示页面总数 */
-#define METER_UI_PAGE_ALARM    3U   /* 报警页索引 */
+#define METER_UI_PAGE_MAX      3U   /* 显示页面总数 */
+#define METER_UI_PAGE_ALARM    2U   /* 报警页索引 */
 
 typedef struct _MeterUi MeterUi_t;
 

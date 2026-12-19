@@ -35,6 +35,7 @@ uint8_t OLED_Check(void);
 void OLED_Clear(void);
 void OLED_Update(void);          /* 将显存中变化的页批量发送到 OLED（DMA 非阻塞） */
 void OLED_UpdateWait(void);      /* 发送变化页并等待 DMA 完成（LVGL 同步刷新用） */
+void OLED_MarkDirty(void);       /* 外部直接改写显存后标记有变化，配合 OLED_Update 发送 */
 void OLED_ShowChar(uint8_t Line, uint8_t Column, char Char);
 void OLED_ShowChinese(uint8_t Line, uint8_t Column, char *String);
 void OLED_ShowString(uint8_t Line, uint8_t Column, char *String);

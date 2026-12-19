@@ -14,6 +14,7 @@
 # 工作区配置与压缩包（仅保留 text1 源码）
 /.vscode/
 /.workbuddy/
+**/.workbuddy/
 **/*.zip
 **/*.7z
 

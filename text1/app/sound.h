@@ -16,6 +16,11 @@
 #include "Beeper.h"
 #include <stdint.h>
 
+/* 蜂鸣器输出总开关：1=正常提示音/报警声；0=暂时静音（状态机照常运行但不驱动引脚） */
+#ifndef SOUND_ENABLE
+#define SOUND_ENABLE            0
+#endif
+
 #define SOUND_KEY_TICKS         4U    /* 按键短鸣 : 4 x 10ms = 40ms */
 
 typedef enum

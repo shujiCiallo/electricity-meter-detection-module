@@ -140,6 +140,9 @@ static void Sound_Tick_Impl(Sound_t *self)
 
     /* 4) 三路合并后驱动蜂鸣器，只在状态变化时写 GPIO */
     wantOn = ((seqOn != 0U) || (keyOn != 0U) || (bgOn != 0U)) ? 1U : 0U;
+#if (SOUND_ENABLE == 0U)
+    wantOn = 0U;                       /* 暂时关闭蜂鸣器输出：保持静音电平 */
+#endif
     if ((wantOn != 0U) != self->OutputOn)
     {
         self->OutputOn = (wantOn != 0U);

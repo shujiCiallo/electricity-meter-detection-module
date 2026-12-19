@@ -35,7 +35,11 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     app/meter_rx.c
     app/meter_ui.c
     app/meter_ui_lvgl.c
+    app/ui/ui.c
+    app/ui/ui_styles.c
+    app/ui/ui_navigator.c
     app/font/lv_font_cn16.c
+    app/font/lv_img_lightning.c
     app/meter_alarm.c
     app/meter_limit.c
     app/sound.c
@@ -54,6 +58,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     app
     app/font
+    app/ui
     third_party/lvgl
     hardware
     hardware/OLED

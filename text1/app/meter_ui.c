@@ -11,16 +11,7 @@
 #if !METER_UI_USE_LVGL
 
 /**
-  * @brief  页面0：学生信息
-  */
-static void Page_Student(void)
-{
-	OLED_ShowString(1, 1, "郑锦康");
-	OLED_ShowString(2, 1, "202410088101");
-}
-
-/**
-  * @brief  页面1：电压 / 电流 / 总功率（电表真实数据）
+  * @brief  页面0：电压 / 电流 / 总功率（电表真实数据）
   */
 static void Page_Electric(const MeterData_t *data, uint8_t dataValid)
 {
@@ -49,7 +40,7 @@ static void Page_Electric(const MeterData_t *data, uint8_t dataValid)
 }
 
 /**
-  * @brief  页面2：功率因素 / 频率 / 电量（电表真实数据；开关状态已移到报警页）
+  * @brief  页面1：功率因素 / 频率 / 电量（电表真实数据；开关状态已移到报警页）
   */
 static void Page_Param(const MeterData_t *data, uint8_t dataValid)
 {
@@ -78,7 +69,7 @@ static void Page_Param(const MeterData_t *data, uint8_t dataValid)
 }
 
 /**
-  * @brief  页面3：报警页（第二行显示报警状态，第四行显示开关状态）
+  * @brief  页面2：报警页（第二行显示报警状态，第四行显示开关状态）
   * @note   alarmActive=1 表示报警状态机非 IDLE
   */
 static void Page_Alarm(const MeterData_t *data, uint8_t alarmActive)
@@ -113,10 +104,9 @@ static void MeterUi_Show_Impl(MeterUi_t *self, const MeterData_t *data,
 	OLED_Clear();
 	switch (self->PageIndex)
 	{
-	case 0: Page_Student();                              break;
-	case 1: Page_Electric(data, dataValid);              break;
-	case 2: Page_Param(data, dataValid);                 break;
-	case 3: Page_Alarm(data, alarmActive);               break;
+	case 0: Page_Electric(data, dataValid);              break;
+	case 1: Page_Param(data, dataValid);                 break;
+	case 2: Page_Alarm(data, alarmActive);               break;
 	default: break;
 	}
 
