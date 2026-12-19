@@ -18,7 +18,7 @@
 #include "LED.h"
 #include "meter_switch.h"
 #include "meter_rx.h"
-#include "Beeper.h"
+/* #include "Beeper.h" */           /* 蜂鸣器相关调用已全部注释，恢复时取消注释 */
 #include <stdlib.h>
 #include <stdio.h>
 
@@ -55,7 +55,7 @@ static MeterSwitch_t meterSwitch;    /* 电表开关对象，命令帧经 USART2 发送 */
 static MeterRx_t meterRx;            /* 电表回包接收对象，USART2 中断接收 */
 static MeterData_t s_meterData;      /* 最新电表数据缓存（主循环 Take 后更新） */
 static uint8_t s_meterDataValid = 0; /* 1=已收到至少一帧有效数据 */
-static Beeper_t beep;                /* 蜂鸣器(PC0)，报警时鸣叫一次 */
+/* static Beeper_t beep; */          /* 蜂鸣器(PC0)已停用：调用全部注释 */
 static volatile uint8_t s_alarmState = ALARM_IDLE;   /* 报警状态机，TIM 中断也会读取 */
 static uint32_t s_alarmStart = 0;    /* 当前报警阶段起始时刻 */
 static uint32_t s_alarmTick  = 0;    /* 红灯翻转时刻 */
@@ -197,7 +197,7 @@ void SmartMeter_Init(void)
 	printf("System boot, USART1 115200 ready\r\n");
 
 	OledOk = OLED_Check();                /* 检测 OLED 设备（I2C 应答探测） */
-	srand(HAL_GetTick() ^ 0x20241008);   /* 随机种子 */
+	//srand(HAL_GetTick() ^ 0x20241008);   /* 随机种子 */
 
 	if (OledOk)
 	{
@@ -220,9 +220,10 @@ void SmartMeter_Init(void)
 	led_r.On(&led_r);                   /* LED_R default ON at power-up */
 	Led_Init(&led_g, LED_G_GPIO_Port, LED_G_Pin, LED_ACTIVE_LOW);
 	led_g.On(&led_g);                   /* LED_G default ON at power-up */
-	Beeper_Init(&beep, BEEP_GPIO_Port, BEEP_Pin, BEEPER_ACTIVE_HIGH);  /* PWM 有效电平=高；低电平触发改 BEEPER_ACTIVE_LOW */
-	beep.SetDuty(&beep, BEEPER_DUTY_PERCENT);    /* 设置 PWM 占空比 10%（100ms 内响 10ms） */
-	printf("Beeper: soft-PWM 10Hz(100ms), on 10ms, duty %u%%\r\n", (unsigned)beep.GetDuty(&beep));  /* 读取占空比回显 */
+	/* Beeper 初始化/设置占空比/读取占空比已注释 */
+	// Beeper_Init(&beep, BEEP_GPIO_Port, BEEP_Pin, BEEPER_ACTIVE_HIGH);
+	// beep.SetDuty(&beep, BEEPER_DUTY_PERCENT);
+	// printf("Beeper: soft-PWM 10Hz(100ms), on 10ms, duty %u%%\r\n", (unsigned)beep.GetDuty(&beep));
 
 	MeterSwitch_Init(&meterSwitch);       /* 构造函数：绑定帧生成与发送方法 */
 	if (meterSwitch.On(&meterSwitch))     /* 上电默认合闸，参考 ver1111 */
@@ -248,12 +249,12 @@ void SmartMeter_Init(void)
 
 	HAL_TIM_Base_Start_IT(&htim1);        /* 启动 TIM1 更新中断：10ms 时隙，软件 PWM 由此推进 */
 
-	if (BEEPER_BOOT_BEEP_MS > 0U)
-	{
-		beep.On(&beep);                    /* 上电自检：按 10% 占空比 PWM 鸣叫，确认蜂鸣器硬件可用 */
-		HAL_Delay(BEEPER_BOOT_BEEP_MS);
-		beep.Off(&beep);
-	}
+	// if (BEEPER_BOOT_BEEP_MS > 0U)      /* 上电自检鸣叫已注释 */
+	// {
+	// 	beep.On(&beep);
+	// 	HAL_Delay(BEEPER_BOOT_BEEP_MS);
+	// 	beep.Off(&beep);
+	// }
 }
 
 /**
@@ -318,7 +319,7 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 		return;
 	}
 
-	beep.Tick(&beep);                    /* 10ms 时隙：软件 PWM 步进（周期 100ms，占空比 10%） */
+	// beep.Tick(&beep);                 /* 软件 PWM 步进调用已注释 */
 
 	/* 每 10ms 扫描一次；只在"确认按下"的那一瞬间置位，避免按住连发 */
 	if (k1.Scan(&k1) == BUTTON_EVT_DOWN)
@@ -475,7 +476,7 @@ void SmartMeter_PollMeterData(void)
 	case ALARM_BEEP:
 		if ((uint32_t)(now - s_alarmStart) >= ALARM_BEEP_MS)
 		{
-			beep.Off(&beep);
+			// beep.Off(&beep);              /* 报警蜂鸣已停用 */
 			PageIndex = PAGE_ALARM;        /* 强制跳转到报警页 */
 			SmartMeter_ShowPage();
 			s_alarmState = ALARM_DONE;
