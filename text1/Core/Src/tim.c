@@ -47,7 +47,7 @@ void MX_TIM1_Init(void)
   htim1.Instance = TIM1;
   htim1.Init.Prescaler = 72-1;
   htim1.Init.CounterMode = TIM_COUNTERMODE_UP;
-  htim1.Init.Period = 50-1;      /* 50us slot: 1MHz / 50 = 20kHz, software PWM timebase */
+  htim1.Init.Period = 10000-1;   /* 10ms tick: 1MHz / 10000 = 100Hz, soft PWM slot (100ms period) */
   htim1.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
   htim1.Init.RepetitionCounter = 0;
   htim1.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_ENABLE;
@@ -94,7 +94,7 @@ void HAL_TIM_Base_MspInit(TIM_HandleTypeDef* tim_baseHandle)
     HAL_NVIC_EnableIRQ(TIM1_CC_IRQn);
   /* USER CODE BEGIN TIM1_MspInit 1 */
 
-    HAL_NVIC_SetPriority(TIM1_UP_IRQn, 1, 0);           /* TIM1 update: 50us PWM slot / 1ms keys */
+    HAL_NVIC_SetPriority(TIM1_UP_IRQn, 1, 0);           /* TIM1 update: 10ms PWM slot + key scan */
 
     HAL_NVIC_EnableIRQ(TIM1_UP_IRQn);
 

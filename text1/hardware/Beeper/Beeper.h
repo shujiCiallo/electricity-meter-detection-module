@@ -3,7 +3,7 @@
   * @file    Beeper.h
   * @brief   软件 PWM 蜂鸣器对象（C 语言面向对象风格，与 Led_t / Button_t 一致）
   *          PC0 没有定时器复用功能，无法直接输出硬件 PWM：
-  *          由 TIM1 更新中断（50us 时隙）调用 Tick()，在中断里按占空比翻转 GPIO 产生 PWM 方波
+  *          由 TIM1 更新中断（10ms 时隙）调用 Tick()，在中断里按占空比翻转 GPIO 产生 PWM 方波
   ******************************************************************************
   */
 #ifndef __BEEPER_H
@@ -20,8 +20,9 @@ typedef enum
 } BeeperActiveLevel;
 
 /* 软件 PWM 参数：一个 PWM 周期 = BEEPER_PWM_STEPS 个定时器时隙
-   TIM1 时隙 50us -> 周期 20 x 50us = 1ms -> PWM 频率 1kHz，占空比最小步进 5% */
-#define BEEPER_PWM_STEPS       20U
+   TIM1 时隙 10ms -> 周期 10 x 10ms = 100ms -> PWM 频率 10Hz，占空比步进 10%
+   占空比 10% 时：每 100ms 内有效电平(响) 10ms、静音 90ms */
+#define BEEPER_PWM_STEPS       10U
 #define BEEPER_PWM_DUTY_MAX   100U   /* 占空比上限 100(%) */
 #define BEEPER_PWM_DUTY_DEF    10U   /* 默认占空比 10(%) */
 
@@ -45,7 +46,7 @@ struct _Beeper
     void (*Off)(Beeper_t *self);                       /* 停止 PWM，输出静音电平 */
     void (*SetDuty)(Beeper_t *self, uint8_t duty);     /* 设置占空比 0..100(%)，运行中修改立即生效 */
     uint8_t (*GetDuty)(Beeper_t *self);                /* 读取当前占空比(%) */
-    void (*Tick)(Beeper_t *self);                      /* 软件 PWM 步进：每个定时器时隙(50us)调用一次 */
+    void (*Tick)(Beeper_t *self);                      /* 软件 PWM 步进：每个定时器时隙(10ms)调用一次 */
     bool (*Get)(Beeper_t *self);                       /* 读逻辑状态：true=鸣叫中 */
 };
 

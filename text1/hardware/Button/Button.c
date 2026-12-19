@@ -43,7 +43,7 @@ static bool Button_IsPressed_Impl(Button_t *self)
         return (level == GPIO_PIN_SET);     /* 高电平有效：读到高 = 按下 */
 }
 
-/* 状态机消抖扫描：由 1ms 定时中断调用一次 */
+/* 状态机消抖扫描：由 10ms 定时中断调用一次 */
 static ButtonEvent_t Button_Scan_Impl(Button_t *self)
 {
     bool pressed = self->IsPressed(self);   /* 读当前逻辑按键态 */
@@ -54,9 +54,9 @@ static ButtonEvent_t Button_Scan_Impl(Button_t *self)
         if (pressed) { self->State = BUTTON_PRESS_SHAKE; self->ShakeCnt = 0; }
         break;
 
-    case BUTTON_PRESS_SHAKE:                 /* 按下抖动：连续稳定 BUTTON_SHAKE_MS 才确认 */
+    case BUTTON_PRESS_SHAKE:                 /* 按下抖动：连续稳定 BUTTON_SHAKE_SCANS 次才确认 */
         if (pressed) {
-            if (++self->ShakeCnt >= BUTTON_SHAKE_MS) {
+            if (++self->ShakeCnt >= BUTTON_SHAKE_SCANS) {
                 self->State = BUTTON_PRESSED;
                 return BUTTON_EVT_DOWN;      /* 确认按下，产生事件 */
             }
@@ -70,9 +70,9 @@ static ButtonEvent_t Button_Scan_Impl(Button_t *self)
         if (!pressed) { self->State = BUTTON_RELEASE_SHAKE; self->ShakeCnt = 0; }
         break;
 
-    case BUTTON_RELEASE_SHAKE:               /* 松开抖动：连续稳定才确认松开 */
+    case BUTTON_RELEASE_SHAKE:               /* 松开抖动：连续稳定 BUTTON_SHAKE_SCANS 次才确认松开 */
         if (!pressed) {
-            if (++self->ShakeCnt >= BUTTON_SHAKE_MS) {
+            if (++self->ShakeCnt >= BUTTON_SHAKE_SCANS) {
                 self->State = BUTTON_RELEASED;
                 return BUTTON_EVT_UP;        /* 确认松开，产生事件 */
             }

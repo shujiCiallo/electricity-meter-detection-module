@@ -28,7 +28,7 @@ typedef enum
     BUTTON_EVT_UP          /* 确认松开 */
 } ButtonEvent_t;
 
-#define BUTTON_SHAKE_MS   20   /* 消抖时间：连续 20ms 稳定才确认，配合 1ms 中断 */
+#define BUTTON_SHAKE_SCANS 2   /* 消抖采样次数：10ms 扫描周期下连续 2 次稳定才确认(约 20~30ms) */
 
 typedef struct _Button Button_t;   /* 前置声明，供方法指针使用 */
 
@@ -46,7 +46,7 @@ struct _Button
     void (*Init)(Button_t *self);           /* 初始化 GPIO 为输入模式 */
     bool (*Get)(Button_t *self);            /* 读物理电平：true = 高 */
     bool (*IsPressed)(Button_t *self);      /* 读逻辑按键态：true = 按下 */
-    ButtonEvent_t (*Scan)(Button_t *self);  /* 状态机消抖扫描，1ms 调用一次，返回事件 */
+    ButtonEvent_t (*Scan)(Button_t *self);  /* 状态机消抖扫描，10ms 调用一次，返回事件 */
 };
 
 /* 构造函数：绑定端口/引脚/有效电平/方法，初始化 GPIO 与状态机 */

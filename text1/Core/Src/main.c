@@ -90,7 +90,7 @@ int main(void)
   /* USER CODE BEGIN 2 */
   //HAL_GPIO_WritePin(BEEP_GPIO_Port, BEEP_Pin, GPIO_PIN_SET);
   //HAL_GPIO_WritePin(LED_G_GPIO_Port, LED_G_Pin, GPIO_PIN_RESET);
-  SmartMeter_Init();    /* app init: OLED + keys + beeper soft-PWM + TIM1 50us */
+  SmartMeter_Init();    /* app init: OLED + keys + beeper soft-PWM + TIM1 10ms */
   /* USER CODE END 2 */
 
   /* Infinite loop */
