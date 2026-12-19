@@ -16,7 +16,7 @@
 typedef enum
 {
     BEEPER_ACTIVE_HIGH = 0,   /* 高电平鸣叫（高电平触发模块 / NPN 三极管驱动） */
-    BEEPER_ACTIVE_LOW  = 1    /* 低电平鸣叫（低电平触发模块 / PNP 三极管驱动） */
+    BEEPER_ACTIVE_LOW  = 1    /* 低电平鸣叫（低电平触发模块 / PNP 三极管驱动）；本板 Q1=SS8550 PNP 高边驱动：低电平导通，必须用 LOW */
 } BeeperActiveLevel;
 
 /* 软件 PWM 参数：一个 PWM 周期 = BEEPER_PWM_STEPS 个定时器时隙

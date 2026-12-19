@@ -38,7 +38,7 @@
 #define ALARM_BLINK_TOTAL_MS      2000U   /* 红灯闪烁总时长 */
 #define ALARM_BLINK_STEP_MS        400U   /* 红灯翻转间隔（亮/灭各 0.4s） */
 #define ALARM_BEEP_MS              500U   /* 蜂鸣时长 */
-#define BEEPER_BOOT_BEEP_MS         0   /* 上电自检鸣叫时长(ms)，置 0 关闭 */
+#define BEEPER_BOOT_BEEP_MS        80U   /* 上电自检鸣叫时长(ms)，置 0 关闭 */
 #define BEEPER_DUTY_PERCENT        10U   /* 蜂鸣器 PWM 占空比(%)：10% 即 100ms 内响 10ms */
 
 
@@ -220,8 +220,8 @@ void SmartMeter_Init(void)
 	Led_Init(&led_g, LED_G_GPIO_Port, LED_G_Pin, LED_ACTIVE_LOW);
 	led_g.On(&led_g);                   /* LED_G default ON at power-up */
 	Beeper_Init(&beep, BEEP_GPIO_Port, BEEP_Pin, BEEPER_ACTIVE_LOW);  /* 硬件低电平导通(三极管)：有效/鸣叫=低，静音=高 */
-	// beep.SetDuty(&beep, BEEPER_DUTY_PERCENT);
-	// printf("Beeper: soft-PWM 10Hz(100ms), on 10ms, duty %u%%\r\n", (unsigned)beep.GetDuty(&beep));
+	beep.SetDuty(&beep, BEEPER_DUTY_PERCENT);    /* 占空比 10%：100ms 周期内低电平(响) 10ms、高电平(停) 90ms */
+	printf("Beeper: soft-PWM 10Hz(100ms), LOW active 10ms, duty %u%%\r\n", (unsigned)beep.GetDuty(&beep));
 
 	MeterSwitch_Init(&meterSwitch);       /* 构造函数：绑定帧生成与发送方法 */
 	if (meterSwitch.On(&meterSwitch))     /* 上电默认合闸，参考 ver1111 */
@@ -247,12 +247,12 @@ void SmartMeter_Init(void)
 
 	HAL_TIM_Base_Start_IT(&htim1);        /* 启动 TIM1 更新中断：10ms 时隙，软件 PWM 由此推进 */
 
-	// if (BEEPER_BOOT_BEEP_MS > 0U)      /* 上电自检鸣叫已注释 */
-	// {
-	// 	beep.On(&beep);
-	// 	HAL_Delay(BEEPER_BOOT_BEEP_MS);
-	// 	beep.Off(&beep);
-	// }
+	if (BEEPER_BOOT_BEEP_MS > 0U)
+	{
+		beep.On(&beep);                    /* 上电自检：低电平有效 PWM 短鸣，确认蜂鸣器硬件可用 */
+		HAL_Delay(BEEPER_BOOT_BEEP_MS);
+		beep.Off(&beep);
+	}
 }
 
 /**
@@ -317,7 +317,7 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 		return;
 	}
 
-	// beep.Tick(&beep);                 /* 软件 PWM 步进调用已注释 */
+	beep.Tick(&beep);                    /* 10ms 时隙：软件 PWM 步进（周期 100ms，低电平有效 10ms） */
 
 	/* 每 10ms 扫描一次；只在"确认按下"的那一瞬间置位，避免按住连发 */
 	if (k1.Scan(&k1) == BUTTON_EVT_DOWN)
@@ -474,7 +474,7 @@ void SmartMeter_PollMeterData(void)
 	case ALARM_BEEP:
 		if ((uint32_t)(now - s_alarmStart) >= ALARM_BEEP_MS)
 		{
-			// beep.Off(&beep);              /* 报警蜂鸣已停用 */
+			beep.Off(&beep);               /* 保持静音电平(高)，确保蜂鸣器不响 */
 			PageIndex = PAGE_ALARM;        /* 强制跳转到报警页 */
 			SmartMeter_ShowPage();
 			s_alarmState = ALARM_DONE;
