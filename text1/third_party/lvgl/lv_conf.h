@@ -476,7 +476,7 @@
 
 #define LV_USE_BAR        0
 
-#define LV_USE_BTN        1
+#define LV_USE_BTN        0
 
 #define LV_USE_BTNMATRIX  0
 
@@ -503,7 +503,7 @@
 
 #define LV_USE_SLIDER     0   /*Requires: lv_bar*/
 
-#define LV_USE_SWITCH     0
+#define LV_USE_SWITCH     1
 
 #define LV_USE_TEXTAREA   0   /*Requires: lv_label*/
 #if LV_USE_TEXTAREA != 0

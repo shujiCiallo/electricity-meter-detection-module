@@ -2,10 +2,10 @@
   ******************************************************************************
   * @file    meter_ui.h
   * @brief   电表 OLED 界面显示模块（从 smart_meter.c 拆出的页面渲染层）
-  *          页面0: 学生信息
-  *          页面1: 电压/电流/总功率（电表真实数据）
-  *          页面2: 功率因素/频率/电量（电表真实数据）
-  *          页面3: 报警页（第二行 error / normal，第四行开关状态）
+  *          页面0: 电压/电流/功率（电表真实数据）
+  *          页面1: 功率因素/频率/电量（电表真实数据）
+  *          页面2: 开关/状态/数据（报警页，开关行带拨动开关）
+  *          页面3: 个人信息页（郑锦康 / Ciallo，反色）
   ******************************************************************************/
 #ifndef __METER_UI_H
 #define __METER_UI_H
@@ -18,8 +18,9 @@
 #define METER_UI_USE_LVGL      1
 #endif
 
-#define METER_UI_PAGE_MAX      3U   /* 显示页面总数 */
+#define METER_UI_PAGE_MAX      4U   /* 显示页面总数 */
 #define METER_UI_PAGE_ALARM    2U   /* 报警页索引 */
+#define METER_UI_PAGE_INFO     3U   /* 个人信息页索引 */
 
 typedef struct _MeterUi MeterUi_t;
 

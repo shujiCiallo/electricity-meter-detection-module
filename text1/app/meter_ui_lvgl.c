@@ -4,12 +4,14 @@
   * @brief   电表 OLED 界面显示模块（LVGL 8.3 单色 1bpp）
   *          与 meter_ui.c 提供相同的 MeterUi_t 接口，通过 meter_ui.h 中
   *          METER_UI_USE_LVGL 切换。
-  *          - 3 个页面对象（Ui_ScreenCreate 创建），每页 4 行：
-  *            顶栏：左侧“智能电表”反色块，右侧 3 个方块指示当前页面；
-  *            下面三行：前缀反色块 + “：数字 单位”数值标签
+  *          - 4 个页面对象（Ui_ScreenCreate 创建）：
+  *            顶栏：左侧“智能电表”反色块，右侧 4 个方块指示当前页面；
+  *            数据页下面三行：前缀反色块 + “:数字 单位”数值标签（半角冒号）
   *          - 第 0 页：电压 / 电流 / 功率
   *          - 第 1 页：功率因素 / 频率 / 电量
-  *          - 第 2 页：开关 / 状态 / 数据（报警页）
+  *          - 第 2 页：开关 / 状态 / 数据（报警页，开关行最右为滑动拨动开关）
+  *          - 第 3 页：个人信息页，反色显示“郑锦康”和“Ciallo”
+  *          - 开机启动画面：中间闪电 logo，下方进度条，约 1.7s 后切回当前页
   *          - 按键翻页：ChangePage 向当前 page 对象发送自定义 LVGL 事件
   *            （PAGE_NEXT/PAGE_PREV），由各 page 注册的事件回调切换页面
   *          提示：源码为 GBK，中文以 UTF-8 的 \x 转义写入；
@@ -27,6 +29,9 @@
 #include <stdio.h>
 #include <string.h>
 
+/* 启动画面闪电 logo（app/font/lv_img_lightning.c，24x28 1bpp） */
+LV_IMG_DECLARE(lv_img_lightning);
+
 /* 中文 UTF-8 字节（\x 转义，不受 GBK 执行字符集影响） */
 #define TXT_TITLE    "\xE6\x99\xBA\xE8\x83\xBD\xE7\x94\xB5\xE8\xA1\xA8"
 #define TXT_VOLTAGE  "\xE7\x94\xB5\xE5\x8E\x8B"
@@ -42,10 +47,9 @@
 #define TXT_NORMAL   "\xE6\xAD\xA3\xE5\xB8\xB8"
 #define TXT_VALID    "\xE6\x9C\x89\xE6\x95\x88"
 #define TXT_INVALID  "\xE6\x97\xA0\xE6\x95\x88"
-#define TXT_COLON    "\xEF\xBC\x9A"
-#define TXT_BTN_ON   "\xE5\x90\x88\xE9\x97\xB8"   /* 合闸 */
-#define TXT_BTN_OFF  "\xE5\x88\x86\xE9\x97\xB8"   /* 分闸 */
-#define TXT_BTN_NONE "--"                         /* 数据无效 */
+#define TXT_COLON    ":"                          /* 半角冒号，比全角少占 8px */
+#define TXT_INFO_NAME  "\xE9\x83\x91\xE9\x94\xA6\xE5\xBA\xB7"   /* 郑锦康 */
+#define TXT_INFO_ALIAS "Ciallo"
 
 /* 页面布局参数（OLED 128x64，16px 字体每行 16px） */
 #define PAGE_ROW_COUNT       3U
@@ -56,8 +60,23 @@
 #define PAGE_PAD_X           2
 #define PAGE_VALUE_GAP       1
 #define PAGE_CN_W            16    /* 16px 字体中文/全角字符宽度 */
-#define PAGE_BTN_W           36    /* 开关按钮宽度：两字 32px + 边框留白 */
-#define PAGE_BTN_H           16    /* 开关按钮高度：与一行文字齐平 */
+#define PAGE_SW_W            36    /* 开关拨动控件宽度 */
+#define PAGE_SW_H            16    /* 开关拨动控件高度：与一行文字齐平 */
+#define PAGE_INFO_X          39    /* 个人信息反色块 x：两行同宽 50px 居中 */
+
+/* 开机启动画面参数：闪电 logo 居中，下方 96x8 进度条 */
+#define BOOT_LOGO_W          24
+#define BOOT_LOGO_H          28
+#define BOOT_LOGO_X          52    /* (128 - 24) / 2 */
+#define BOOT_LOGO_Y          8
+#define BOOT_BAR_X           16    /* (128 - 96) / 2 */
+#define BOOT_BAR_Y           48
+#define BOOT_BAR_W           96
+#define BOOT_BAR_H           8
+#define BOOT_BAR_INNER_W     94    /* 96 - 2*1px 边框 */
+#define BOOT_BAR_INNER_H     6     /* 8 - 2*1px 边框 */
+#define BOOT_TIME_MS         1500U /* 0~100% 用时 */
+#define BOOT_HOLD_MS         200U  /* 100% 停留时间 */
 
 /* 每页三行的前缀文字（反色块内容） */
 static const char *const s_prefix[METER_UI_PAGE_MAX][PAGE_ROW_COUNT] =
@@ -65,25 +84,31 @@ static const char *const s_prefix[METER_UI_PAGE_MAX][PAGE_ROW_COUNT] =
     { TXT_VOLTAGE, TXT_CURRENT, TXT_POWER  },   /* 页 0：电参数一 */
     { TXT_PF,      TXT_FREQ,    TXT_ENERGY },   /* 页 1：电参数二 */
     { TXT_SWITCH,  TXT_STATUS,  TXT_DATA   },   /* 页 2：状态/报警页 */
+    { NULL,        NULL,        NULL       },   /* 页 3：个人信息页（无数据行） */
 };
 
-/* 页面对象：1 个全屏 page + 顶栏 4 行标签 + 3 个页面方块 */
+/* 页面对象：1 个全屏 page + 顶栏 4 行标签 + 4 个页面方块 */
 typedef struct
 {
     lv_obj_t *scr;                     /* 页面对象（全屏 screen） */
     lv_obj_t *title;                   /* 顶栏左侧“智能电表”反色标签 */
-    lv_obj_t *dots[METER_UI_PAGE_MAX]; /* 顶栏右侧 3 个页面指示方块 */
+    lv_obj_t *dots[METER_UI_PAGE_MAX]; /* 顶栏右侧 4 个页面指示方块 */
     lv_obj_t *rowName[PAGE_ROW_COUNT]; /* 三行前缀标签（反色） */
-    lv_obj_t *rowValue[PAGE_ROW_COUNT];/* 三行数值标签（“：数字 单位”） */
-    lv_obj_t *switchBtn;               /* 页 2“开关”行最右状态按钮 */
-    lv_obj_t *switchBtnLabel;          /* 按钮内“合闸/分闸”文字 */
-    int8_t    btnShown;                /* 按钮已显示状态缓存（-1 未同步） */
+    lv_obj_t *rowValue[PAGE_ROW_COUNT];/* 三行数值标签（“:数字 单位”） */
+    lv_obj_t *switchSw;                /* 页 2“开关”行最右拨动开关 */
+    int8_t    swShown;                 /* 开关已显示状态缓存（-1 未同步） */
 } MeterUiPage_t;
 
 static MeterUiPage_t s_pages[METER_UI_PAGE_MAX];
 static lv_style_t    s_style_inv;      /* 反色块样式：白底黑字 */
-static lv_style_t    s_style_btn;      /* 开关状态按钮：白框、0 圆角 */
 static uint8_t       s_lvglReady = 0U;
+
+/* 开机启动画面状态 */
+static lv_obj_t     *s_splash = NULL;        /* 启动画面 screen */
+static lv_obj_t     *s_splashBarFill = NULL; /* 进度条白色填充块 */
+static uint8_t       s_booting = 0U;         /* 1=启动画面显示中 */
+static uint32_t      s_bootStart = 0U;       /* 启动开始 tick(ms) */
+static int16_t       s_bootShownPct = -1;    /* 已显示进度百分比缓存 */
 
 /* 自定义 LVGL 事件码：按键翻页事件（Init 中注册） */
 static lv_event_code_t s_evPageNext = _LV_EVENT_LAST;
@@ -164,18 +189,6 @@ static void MeterUi_InitStyles(void)
     lv_style_set_pad_right(&s_style_inv, 1);
     lv_style_set_pad_top(&s_style_inv, 0);
     lv_style_set_pad_bottom(&s_style_inv, 0);
-
-    /* 开关状态按钮基础样式：0 圆角、1px 白框、黑底白字（默认分闸） */
-    lv_style_init(&s_style_btn);
-    lv_style_set_radius(&s_style_btn, 0);
-    lv_style_set_bg_color(&s_style_btn, lv_color_black());
-    lv_style_set_bg_opa(&s_style_btn, LV_OPA_COVER);
-    lv_style_set_text_color(&s_style_btn, lv_color_white());
-    lv_style_set_text_font(&s_style_btn, &lv_font_cn16);
-    lv_style_set_border_width(&s_style_btn, 1);
-    lv_style_set_border_color(&s_style_btn, lv_color_white());
-    lv_style_set_border_opa(&s_style_btn, LV_OPA_COVER);
-    lv_style_set_pad_all(&s_style_btn, 0);
 }
 
 /* 创建反色标签（白底黑字），用于顶栏标题与每行前缀 */
@@ -240,41 +253,121 @@ static lv_obj_t *MeterPage_CreateDot(lv_obj_t *parent,
     return dot;
 }
 
-/* 创建第 2 页“开关”行最右侧状态按钮（36x16px，与一行文字齐高） */
-static void MeterPage_CreateSwitchBtn(MeterUiPage_t *pg)
+/* 创建开机启动画面：中间闪电 logo，下方进度条（外框 + 白色填充） */
+static void MeterUi_CreateSplash(void)
 {
-    lv_obj_t *btn;
-    lv_obj_t *label;
+    lv_obj_t *logo;
+    lv_obj_t *bar;
+    lv_obj_t *fill;
+
+    s_splash = Ui_ScreenCreate();
+    if (s_splash == NULL)
+    {
+        return;
+    }
+
+    logo = lv_img_create(s_splash);
+    if (logo != NULL)
+    {
+        lv_img_set_src(logo, &lv_img_lightning);
+        lv_obj_set_pos(logo, BOOT_LOGO_X, BOOT_LOGO_Y);
+    }
+
+    /* 进度条外框：黑底 + 1px 白框，位于闪电 logo 下方 */
+    bar = lv_obj_create(s_splash);
+    if (bar == NULL)
+    {
+        return;
+    }
+    lv_obj_set_size(bar, BOOT_BAR_W, BOOT_BAR_H);
+    lv_obj_set_pos(bar, BOOT_BAR_X, BOOT_BAR_Y);
+    lv_obj_set_style_radius(bar, 0, 0);
+    lv_obj_set_style_bg_color(bar, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(bar, 1, 0);
+    lv_obj_set_style_border_color(bar, lv_color_white(), 0);
+    lv_obj_set_style_border_opa(bar, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_all(bar, 0, 0);
+    lv_obj_clear_flag(bar, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(bar, LV_OBJ_FLAG_CLICKABLE);
+
+    /* 进度填充：白色实心块，随进度从左向右变宽 */
+    fill = lv_obj_create(s_splash);
+    if (fill == NULL)
+    {
+        return;
+    }
+    lv_obj_set_size(fill, 0, BOOT_BAR_INNER_H);
+    lv_obj_set_pos(fill, (lv_coord_t)(BOOT_BAR_X + 1), (lv_coord_t)(BOOT_BAR_Y + 1));
+    lv_obj_set_style_radius(fill, 0, 0);
+    lv_obj_set_style_bg_color(fill, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(fill, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(fill, 0, 0);
+    lv_obj_set_style_pad_all(fill, 0, 0);
+    lv_obj_clear_flag(fill, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(fill, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(fill, LV_OBJ_FLAG_HIDDEN);
+
+    s_splashBarFill = fill;
+    s_bootShownPct = -1;
+}
+
+/* 创建第 2 页“开关”行最右侧滑动拨动开关（36x16px，与一行文字齐高） */
+static void MeterPage_CreateSwitchSw(MeterUiPage_t *pg)
+{
+    lv_obj_t *sw;
 
     if (pg == NULL || pg->scr == NULL)
     {
         return;
     }
 
-    btn = lv_btn_create(pg->scr);
-    if (btn == NULL)
+    sw = lv_switch_create(pg->scr);
+    if (sw == NULL)
     {
         return;
     }
-    lv_obj_add_style(btn, &s_style_btn, 0);
-    lv_obj_set_size(btn, PAGE_BTN_W, PAGE_BTN_H);
-    lv_obj_set_pos(btn, (lv_coord_t)(128 - PAGE_PAD_X - PAGE_BTN_W), PAGE_ROW_Y(0));
-    lv_obj_clear_flag(btn, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(sw, PAGE_SW_W, PAGE_SW_H);
+    lv_obj_set_pos(sw, (lv_coord_t)(128 - PAGE_PAD_X - PAGE_SW_W), PAGE_ROW_Y(0));
+    lv_obj_clear_flag(sw, LV_OBJ_FLAG_SCROLLABLE);
 
-    label = lv_label_create(btn);
-    if (label == NULL)
+    /* 轨道：黑底 + 1px 白框 */
+    lv_obj_set_style_radius(sw, 0, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(sw, lv_color_black(), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(sw, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_border_width(sw, 1, LV_PART_MAIN);
+    lv_obj_set_style_border_color(sw, lv_color_white(), LV_PART_MAIN);
+    lv_obj_set_style_border_opa(sw, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(sw, 1, LV_PART_MAIN);
+
+    /* 轨道内部：分闸黑底，合闸白底反色 */
+    lv_obj_set_style_radius(sw, 0, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(sw, lv_color_black(), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_opa(sw, LV_OPA_COVER, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(sw, lv_color_white(),
+                              LV_PART_INDICATOR | LV_STATE_CHECKED);
+
+    /* 拨块：分闸白块在左，合闸黑块滑到右 */
+    lv_obj_set_style_radius(sw, 0, LV_PART_KNOB);
+    lv_obj_set_style_bg_color(sw, lv_color_white(), LV_PART_KNOB);
+    lv_obj_set_style_bg_opa(sw, LV_OPA_COVER, LV_PART_KNOB);
+    lv_obj_set_style_bg_color(sw, lv_color_black(),
+                              LV_PART_KNOB | LV_STATE_CHECKED);
+    lv_obj_set_style_pad_all(sw, 0, LV_PART_KNOB);
+
+    pg->switchSw = sw;
+    pg->swShown = -1;
+}
+
+/* 创建第 3 页个人信息：两行反色块（郑锦康 / Ciallo），居中显示 */
+static void MeterPage_CreateInfo(MeterUiPage_t *pg)
+{
+    if (pg == NULL || pg->scr == NULL)
     {
         return;
     }
-    lv_obj_add_style(label, &ui_style_text, 0);
-    lv_obj_set_size(label, PAGE_BTN_W - 2, PAGE_BTN_H);
-    lv_obj_center(label);
-    lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_label_set_text(label, TXT_BTN_NONE);
-
-    pg->switchBtn = btn;
-    pg->switchBtnLabel = label;
-    pg->btnShown = -1;
+    (void)MeterPage_CreateInvLabel(pg->scr, TXT_INFO_NAME, PAGE_INFO_X, PAGE_ROW_Y(0));
+    (void)MeterPage_CreateInvLabel(pg->scr, TXT_INFO_ALIAS, PAGE_INFO_X, PAGE_ROW_Y(1));
 }
 
 /* 创建一个 page 对象：顶栏 + 三行数据标签，并注册按键翻页事件 */
@@ -308,6 +401,13 @@ static void MeterPage_Create(MeterUiPage_t *pg, MeterUi_t *ui, uint8_t pageIdx)
         pg->dots[i] = MeterPage_CreateDot(pg->scr, i, pageIdx);
     }
 
+    /* 第 3 页为个人信息页：只显示两行反色文字 */
+    if (pageIdx == METER_UI_PAGE_INFO)
+    {
+        MeterPage_CreateInfo(pg);
+        return;
+    }
+
     /* 下面三行：反色前缀 + 数值标签 */
     for (row = 0U; row < PAGE_ROW_COUNT; row++)
     {
@@ -320,14 +420,14 @@ static void MeterPage_Create(MeterUiPage_t *pg, MeterUi_t *ui, uint8_t pageIdx)
         pg->rowValue[row] = MeterPage_CreateValueLabel(pg->scr, valueX, y);
     }
 
-    /* 第 2 页“开关”行最右侧创建开关状态按钮 */
+    /* 第 2 页“开关”行最右侧创建滑动拨动开关 */
     if (pageIdx == METER_UI_PAGE_ALARM)
     {
-        MeterPage_CreateSwitchBtn(pg);
+        MeterPage_CreateSwitchSw(pg);
     }
 }
 
-/* 生成某页某行的数值文本（以全角冒号开头，格式“：数字 单位”） */
+/* 生成某页某行的数值文本（以半角冒号开头，格式“:数字 单位”） */
 static void MeterPage_FormatValue(uint8_t page, uint8_t row,
                                   const MeterData_t *data,
                                   uint8_t dataValid, uint8_t alarmActive,
@@ -466,52 +566,32 @@ static uint8_t MeterPage_SetValue(MeterUiPage_t *pg, uint8_t row, const char *te
     return 1U;
 }
 
-/* 按电表开关状态刷新按钮：合闸反色(白底黑字)、分闸黑底白字、无效 -- */
-static uint8_t MeterPage_SetSwitchBtn(MeterUiPage_t *pg, uint8_t dataValid,
-                                      const MeterData_t *data)
+/* 按电表开关状态同步拨动开关：合闸 CHECKED（拨块右移），分闸/无效回左 */
+static uint8_t MeterPage_SetSwitchSw(MeterUiPage_t *pg, uint8_t dataValid,
+                                     const MeterData_t *data)
 {
     int8_t state;
-    const char *text;
-    lv_color_t bg;
-    lv_color_t fg;
 
-    if (pg == NULL || pg->switchBtn == NULL || pg->switchBtnLabel == NULL)
+    if (pg == NULL || pg->switchSw == NULL)
     {
         return 0U;
     }
 
-    if (!(dataValid && data != NULL))
+    state = ((dataValid && data != NULL) && (data->SwitchState != 0U)) ? 1 : 0;
+    if (state == pg->swShown)
     {
-        state = 0;
-        text  = TXT_BTN_NONE;
-        bg    = lv_color_black();
-        fg    = lv_color_white();
+        return 0U;
     }
-    else if (data->SwitchState != 0U)
+    pg->swShown = state;
+
+    if (state != 0)
     {
-        state = 2;
-        text  = TXT_BTN_ON;
-        bg    = lv_color_white();
-        fg    = lv_color_black();
+        lv_obj_add_state(pg->switchSw, LV_STATE_CHECKED);
     }
     else
     {
-        state = 1;
-        text  = TXT_BTN_OFF;
-        bg    = lv_color_black();
-        fg    = lv_color_white();
+        lv_obj_clear_state(pg->switchSw, LV_STATE_CHECKED);
     }
-
-    if (state == pg->btnShown)
-    {
-        return 0U;
-    }
-    pg->btnShown = state;
-
-    lv_obj_set_style_bg_color(pg->switchBtn, bg, 0);
-    lv_obj_set_style_text_color(pg->switchBtn, fg, 0);
-    lv_obj_set_style_text_color(pg->switchBtnLabel, fg, 0);
-    lv_label_set_text(pg->switchBtnLabel, text);
     return 1U;
 }
 
@@ -531,6 +611,11 @@ static void MeterUi_Show_Impl(MeterUi_t *self, const MeterData_t *data,
         return;
     }
 
+    if (s_booting != 0U)
+    {
+        return;                       /* 启动画面显示中：只缓存状态，不切页 */
+    }
+
     page = self->PageIndex;
     if (page >= METER_UI_PAGE_MAX)
     {
@@ -542,20 +627,23 @@ static void MeterUi_Show_Impl(MeterUi_t *self, const MeterData_t *data,
         return;
     }
 
-    /* 更新本页三行数值 */
-    for (row = 0U; row < PAGE_ROW_COUNT; row++)
+    /* 更新本页三行数值（个人信息页无数据行） */
+    if (page != METER_UI_PAGE_INFO)
     {
-        MeterPage_FormatValue(page, row, data, dataValid, alarmActive, buf, sizeof(buf));
-        if (MeterPage_SetValue(pg, row, buf))
+        for (row = 0U; row < PAGE_ROW_COUNT; row++)
         {
-            changed = 1U;
+            MeterPage_FormatValue(page, row, data, dataValid, alarmActive, buf, sizeof(buf));
+            if (MeterPage_SetValue(pg, row, buf))
+            {
+                changed = 1U;
+            }
         }
     }
 
-    /* 第 2 页：同步“开关”行最右按钮状态 */
+    /* 第 2 页：同步“开关”行最右侧拨动开关状态 */
     if (page == METER_UI_PAGE_ALARM)
     {
-        if (MeterPage_SetSwitchBtn(pg, dataValid, data))
+        if (MeterPage_SetSwitchSw(pg, dataValid, data))
         {
             changed = 1U;
         }
@@ -595,6 +683,20 @@ static void MeterUi_ChangePage_Impl(MeterUi_t *self, int8_t delta,
         return;
     }
 
+    if (s_booting != 0U)
+    {
+        /* 启动画面期间：只更新页号，启动完成后显示该页 */
+        int8_t step = (delta > 0) ? 1 : -1;
+        int16_t n = (delta > 0) ? (int16_t)delta : (int16_t)(-delta);
+
+        while (n > 0)
+        {
+            self->PageIndex = MeterUi_WrapPage(self->PageIndex, step);
+            n--;
+        }
+        return;
+    }
+
     /* 按键翻页：向当前活动 page 对象发送 LVGL 事件，由其事件回调切页 */
     code = (delta > 0) ? s_evPageNext : s_evPagePrev;
     remain = (delta > 0) ? delta : (int8_t)(-delta);
@@ -623,10 +725,66 @@ static uint8_t MeterUi_GetPage_Impl(const MeterUi_t *self)
     return self->PageIndex;
 }
 
+/* 推进开机启动进度：按 lv_tick 计算百分比，完成后切到当前数据页 */
+static void MeterUi_BootPoll(MeterUi_t *self)
+{
+    uint32_t elapsed;
+    uint8_t pct;
+    lv_coord_t w;
+
+    elapsed = lv_tick_get() - s_bootStart;
+    if (elapsed >= BOOT_TIME_MS)
+    {
+        pct = 100U;
+    }
+    else
+    {
+        pct = (uint8_t)((elapsed * 100U) / BOOT_TIME_MS);
+    }
+
+    if ((int16_t)pct != s_bootShownPct)
+    {
+        s_bootShownPct = (int16_t)pct;
+        if (s_splashBarFill != NULL)
+        {
+            if (pct == 0U)
+            {
+                lv_obj_add_flag(s_splashBarFill, LV_OBJ_FLAG_HIDDEN);
+            }
+            else
+            {
+                w = (lv_coord_t)(((uint32_t)BOOT_BAR_INNER_W * (uint32_t)pct) / 100U);
+                if (w < 1)
+                {
+                    w = 1;
+                }
+                lv_obj_clear_flag(s_splashBarFill, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_set_width(s_splashBarFill, w);
+            }
+            lv_refr_now(NULL);
+        }
+    }
+
+    /* 进度满格后再停留一小段时间，随后切回当前数据页 */
+    if (elapsed >= (BOOT_TIME_MS + BOOT_HOLD_MS))
+    {
+        s_booting = 0U;
+        if (s_splash != NULL)
+        {
+            lv_obj_add_flag(s_splash, LV_OBJ_FLAG_HIDDEN);
+        }
+        MeterUi_Show_Impl(self, s_lastData, s_lastValid, s_lastAlarm);
+    }
+}
+
 static void MeterUi_Poll_Impl(MeterUi_t *self)
 {
     if (self->OledOk && s_lvglReady != 0U)
     {
+        if (s_booting != 0U)
+        {
+            MeterUi_BootPoll(self);
+        }
         LvPortDisp_Handler();          /* 处理 LVGL 定时器与刷新 */
     }
 }
@@ -661,8 +819,23 @@ static void MeterUi_Init_Impl(MeterUi_t *self)
         MeterPage_Create(&s_pages[i], self, i);
     }
 
+    MeterUi_CreateSplash();
     s_lvglReady = 1U;
-    MeterUi_Show_Impl(self, NULL, 0U, 0U);  /* 显示第 0 页占位内容并刷新 */
+
+    if (s_splash != NULL)
+    {
+        /* 先显示开机启动画面，由 Poll 推进进度后自动切回数据页 */
+        s_booting = 1U;
+        s_bootStart = lv_tick_get();
+        s_bootShownPct = -1;
+        lv_scr_load(s_splash);
+        lv_refr_now(NULL);
+    }
+    else
+    {
+        s_booting = 0U;
+        MeterUi_Show_Impl(self, NULL, 0U, 0U);  /* 显示第 0 页占位内容并刷新 */
+    }
 }
 
 /* 构造函数 ------------------------------------------------------------------*/

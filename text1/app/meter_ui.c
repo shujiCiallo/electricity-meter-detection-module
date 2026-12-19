@@ -92,6 +92,15 @@ static void Page_Alarm(const MeterData_t *data, uint8_t alarmActive)
 	OLED_ShowString(4, 1, buf);
 }
 
+/**
+  * @brief  页面3：个人信息页（LVGL 版显示中文郑锦康/Ciallo；自绘版字库仅 ASCII）
+  */
+static void Page_Info(void)
+{
+	OLED_ShowString(2, 1, "ZhengJinKang");
+	OLED_ShowString(3, 1, "Ciallo");
+}
+
 /* 刷新当前页面：OLED 未接入则跳过 */
 static void MeterUi_Show_Impl(MeterUi_t *self, const MeterData_t *data,
                               uint8_t dataValid, uint8_t alarmActive)
@@ -107,6 +116,7 @@ static void MeterUi_Show_Impl(MeterUi_t *self, const MeterData_t *data,
 	case 0: Page_Electric(data, dataValid);              break;
 	case 1: Page_Param(data, dataValid);                 break;
 	case 2: Page_Alarm(data, alarmActive);               break;
+	case 3: Page_Info();                                 break;
 	default: break;
 	}
 
