@@ -34,6 +34,8 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     app/meter_switch.c
     app/meter_rx.c
     app/meter_ui.c
+    app/meter_ui_lvgl.c
+    app/font/lv_font_cn16.c
     app/meter_alarm.c
     app/meter_limit.c
     app/sound.c
@@ -43,6 +45,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     hardware/Beeper/Beeper.c
     hardware/OLED/OLED.c
     hardware/OLED/OLED_Data.c
+    hardware/OLED/lv_port_disp.c
     hardware/Serial/serial.c
     hardware/LoRa/Lora.c
     hardware/Watchdog/Watchdog.c
@@ -50,6 +53,8 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
 
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     app
+    app/font
+    third_party/lvgl
     hardware
     hardware/OLED
     hardware/Serial
@@ -59,6 +64,16 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     hardware/LoRa
     hardware/Watchdog
 )
+
+# ------------------------------------------------------------------------------
+# LVGL 8.3（1bpp 单色）：作为独立静态库编译（不带 GBK 强制字符集），
+# 只在用到的模块上消耗 Flash（-ffunction-sections + --gc-sections）
+# ------------------------------------------------------------------------------
+file(GLOB_RECURSE LVGL_SOURCES CONFIGURE_DEPENDS third_party/lvgl/src/*.c)
+add_library(lvgl STATIC ${LVGL_SOURCES})
+target_include_directories(lvgl PUBLIC third_party/lvgl)
+target_compile_definitions(lvgl PUBLIC LV_CONF_INCLUDE_SIMPLE LV_LVGL_H_INCLUDE_SIMPLE)
+target_compile_options(lvgl PRIVATE -Os -w)
 
 # ------------------------------------------------------------------------------
 # GBK 编码支持：源码含 GBK 中文，必须显式声明，保证中文字节原样写入固件
@@ -73,6 +88,7 @@ list(REMOVE_ITEM CMAKE_C_IMPLICIT_LINK_LIBRARIES ob)
 
 target_link_libraries(${CMAKE_PROJECT_NAME}
     stm32cubemx
+    lvgl
 )
 
 # ------------------------------------------------------------------------------

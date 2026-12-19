@@ -13,6 +13,11 @@
 #include "meter_rx.h"
 #include <stdint.h>
 
+/* 1: LVGL 8.3 单色 1bpp 界面（meter_ui_lvgl.c）；0: 原自绘 OLED 界面（meter_ui.c） */
+#ifndef METER_UI_USE_LVGL
+#define METER_UI_USE_LVGL      1
+#endif
+
 #define METER_UI_PAGE_MAX      4U   /* 显示页面总数 */
 #define METER_UI_PAGE_ALARM    3U   /* 报警页索引 */
 

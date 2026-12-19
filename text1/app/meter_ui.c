@@ -8,6 +8,8 @@
 #include "OLED.h"
 #include <stdio.h>
 
+#if !METER_UI_USE_LVGL
+
 /**
   * @brief  页面0：学生信息
   */
@@ -203,3 +205,5 @@ void MeterUi_Init(MeterUi_t *ui)
 
 	ui->Init(ui);
 }
+
+#endif /* !METER_UI_USE_LVGL */

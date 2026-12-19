@@ -233,6 +233,32 @@ void OLED_Update(void)
 }
 
 /**
+  * @brief  发送显存变化并等待 DMA 完成（供 LVGL 同步刷新等场景使用）
+  * @note   最多等待 100ms 防止 I2C 异常时卡死；若期间有新脏标志会补发一次
+  */
+void OLED_UpdateWait(void)
+{
+    uint32_t Start = HAL_GetTick();
+    uint8_t Pass;
+
+    for (Pass = 0U; Pass < 2U; Pass++)
+    {
+        OLED_Update();
+        while (s_oledBusy != 0U)
+        {
+            if ((uint32_t)(HAL_GetTick() - Start) > 100U)
+            {
+                return;
+            }
+        }
+        if (s_oledDirty == 0U)
+        {
+            break;
+        }
+    }
+}
+
+/**
   * @brief  I2C DMA 发送完成回调：同步影子显存并释放发送忙标志
   */
 void HAL_I2C_MasterTxCpltCallback(I2C_HandleTypeDef *hi2c)
