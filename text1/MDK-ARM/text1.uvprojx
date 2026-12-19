@@ -340,7 +340,7 @@
               <MiscControls></MiscControls>
               <Define>USE_HAL_DRIVER,STM32F103xE</Define>
               <Undefine></Undefine>
-              <IncludePath>../Core/Inc;../Drivers/STM32F1xx_HAL_Driver/Inc;../Drivers/STM32F1xx_HAL_Driver/Inc/Legacy;../Drivers/CMSIS/Device/ST/STM32F1xx/Include;../Drivers/CMSIS/Include;../hardware;../hardware/OLED;../app;../hardware/Serial;../hardware/Button;../hardware/LED;../hardware/Beeper</IncludePath>
+              <IncludePath>../Core/Inc;../Drivers/STM32F1xx_HAL_Driver/Inc;../Drivers/STM32F1xx_HAL_Driver/Inc/Legacy;../Drivers/CMSIS/Device/ST/STM32F1xx/Include;../Drivers/CMSIS/Include;../hardware;../hardware/OLED;../app;../hardware/Serial;../hardware/Button;../hardware/LED;../hardware/Beeper;../hardware/LoRa;../hardware/Watchdog</IncludePath>
             </VariousControls>
           </Cads>
           <Aads>
@@ -806,6 +806,36 @@
           </Files>
         </Group>
         <Group>
+          <GroupName>LoRa</GroupName>
+          <Files>
+            <File>
+              <FileName>Lora.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\hardware\LoRa\Lora.c</FilePath>
+            </File>
+            <File>
+              <FileName>Lora.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\hardware\LoRa\Lora.h</FilePath>
+            </File>
+          </Files>
+        </Group>
+        <Group>
+          <GroupName>Watchdog</GroupName>
+          <Files>
+            <File>
+              <FileName>Watchdog.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\hardware\Watchdog\Watchdog.c</FilePath>
+            </File>
+            <File>
+              <FileName>Watchdog.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\hardware\Watchdog\Watchdog.h</FilePath>
+            </File>
+          </Files>
+        </Group>
+        <Group>
           <GroupName>App</GroupName>
           <Files>
             <File>
@@ -837,6 +867,56 @@
               <FileName>meter_rx.h</FileName>
               <FileType>5</FileType>
               <FilePath>..\app\meter_rx.h</FilePath>
+            </File>
+            <File>
+              <FileName>meter_ui.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\app\meter_ui.c</FilePath>
+            </File>
+            <File>
+              <FileName>meter_ui.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\app\meter_ui.h</FilePath>
+            </File>
+            <File>
+              <FileName>meter_alarm.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\app\meter_alarm.c</FilePath>
+            </File>
+            <File>
+              <FileName>meter_alarm.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\app\meter_alarm.h</FilePath>
+            </File>
+            <File>
+              <FileName>lora_report.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\app\lora_report.c</FilePath>
+            </File>
+            <File>
+              <FileName>lora_report.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\app\lora_report.h</FilePath>
+            </File>
+            <File>
+              <FileName>meter_limit.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\app\meter_limit.c</FilePath>
+            </File>
+            <File>
+              <FileName>meter_limit.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\app\meter_limit.h</FilePath>
+            </File>
+            <File>
+              <FileName>sound.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\app\sound.c</FilePath>
+            </File>
+            <File>
+              <FileName>sound.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\app\sound.h</FilePath>
             </File>
           </Files>
         </Group>

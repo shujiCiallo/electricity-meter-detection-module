@@ -1,231 +1,111 @@
 /**
   ******************************************************************************
   * @file    smart_meter.c
-  * @brief   智能电表应用层程序
-  *          - TIM1 10ms 中断：推进软件 PWM(100ms 周期/占空比 10%) 蜂鸣器，并做一次三路按键消抖
-  *          - main 循环：读取事件、printf 按键信息、K1(下一页) / K2(上一页)，K3(电表开关翻转)
-  *          - 页面0: 学生信息   页面1: 电压/电流/总功率（电表真实数据）
-  *            页面2: 功率因素/频率/电量（电表真实数据）
-  *            页面3: 报警页（第二行 error / 正常提示，第四行开关状态）   页面4: image_miyan 图片
+  * @brief   智能电表应用层控制器（门面）
+  *          - 协调各 app 子模块：meter_ui 显示 / meter_alarm 故障与越限报警 /
+  *            meter_limit 过压过流检测 / meter_rx 接收 / meter_switch 开关控制 /
+  *            lora_report 平台上报 / sound 提示音与节拍
+  *          - 看门狗：IWDG 约 3s，主循环每次 PollMeterData 开头喂狗，防程序卡死
+  *          - TIM1 10ms 中断：推进软件 PWM 蜂鸣器与节拍、扫描三路按键消抖
+  *          - 主循环：SmartMeter_ProcessKeys() 处理 K1 上翻 / K2 下翻 / K3 拉合闸，
+  *            SmartMeter_PollMeterData() 周期读表、报警、上报
   *          - USART2 收到一帧电表数据后自动刷新当前 OLED 页面
-  *          - 发读指令后 10s 无回包：LED_R 闪 2s(每 0.4s 翻转) -> 蜂鸣一次 -> 强制跳报警页
+  *          - 每 10s 将最近一帧有效电表数据经 UART5 LoRa 模块按 210 协议上报平台
   ******************************************************************************
   */
 #include "smart_meter.h"
+#include "usart.h"
 #include "tim.h"
-#include "OLED.h"
 #include "Button.h"
 #include "LED.h"
 #include "meter_switch.h"
 #include "meter_rx.h"
+#include "meter_ui.h"
+#include "meter_alarm.h"
+#include "meter_limit.h"
+#include "sound.h"
+#include "lora_report.h"
 #include "Beeper.h"
-#include <stdlib.h>
+#include "Watchdog.h"
 #include <stdio.h>
 
-
 /* 私有宏定义 ***************************************************************/
-#define PAGE_MAX        5             /* 显示页面总数 */
-#define PAGE_ALARM      3             /* 报警页索引 */
-
-/* 报警状态机 */
-#define ALARM_IDLE      0             /* 正常 */
-#define ALARM_BLINK     1             /* LED_R 闪烁中 */
-#define ALARM_BEEP      2             /* 蜂鸣中 */
-#define ALARM_DONE      3             /* 已报警，停留在报警页 */
-
-/* 报警时序参数（ms） */
-#define METER_REPLY_TIMEOUT_MS   10000U   /* 发读指令后 10s 无回包即报警 */
-#define ALARM_BLINK_TOTAL_MS      2000U   /* 红灯闪烁总时长 */
-#define ALARM_BLINK_STEP_MS        400U   /* 红灯翻转间隔（亮/灭各 0.4s） */
-#define ALARM_BEEP_MS              500U   /* 蜂鸣时长 */
-#define BEEPER_BOOT_BEEP_MS        80U   /* 上电自检鸣叫时长(ms)，置 0 关闭 */
-#define BEEPER_DUTY_PERCENT        10U   /* 蜂鸣器 PWM 占空比(%)：10% 即 100ms 内响 10ms */
-
+#define METER_POLL_PERIOD_MS     3000U   /* 电表读命令发送周期 */
+#define LORA_REPORT_PERIOD_MS   10000U   /* LoRa 平台上报周期(有有效数据才发) */
+#define WATCHDOG_TIMEOUT_MS      3000U   /* 独立看门狗标称超时(ms) */
 
 /* 私有变量 *****************************************************************/
-static uint8_t  PageIndex  = 0;       /* 当前页面索引 0..PAGE_MAX-1 */
-static uint8_t  OledOk     = 0;       /* OLED 检测结果：1=检测到 0=未检测到 */
-static Button_t k1;                   /* K1(PC13)：下一页 */
-static Button_t k3;                   /* K3(PB8)：示例按键（仅打印） */
-static Button_t k2;                   /* K2(PB9)：上一页 */
+static MeterUi_t    meterUi;          /* OLED 页面显示对象 */
+static Button_t     k1;               /* K1(PC13)：下一页 */
+static Button_t     k3;               /* K3(PB8)：电表开关翻转 */
+static Button_t     k2;               /* K2(PB9)：上一页 */
 static volatile uint8_t s_keyEvents = 0;  /* 消抖确认后的按键事件位图 */
-static Led_t led_r;                  /* LED_R(PB6) */
-static Led_t led_g;                  /* LED_G(PB5) */
-static MeterSwitch_t meterSwitch;    /* 电表开关对象，命令帧经 USART2 发送 */
-static MeterRx_t meterRx;            /* 电表回包接收对象，USART2 中断接收 */
-static MeterData_t s_meterData;      /* 最新电表数据缓存（主循环 Take 后更新） */
-static uint8_t s_meterDataValid = 0; /* 1=已收到至少一帧有效数据 */
-static Beeper_t beep;                /* 蜂鸣器(PC0)，三极管低电平导通：静音电平=高 */
-static volatile uint8_t s_alarmState = ALARM_IDLE;   /* 报警状态机，TIM 中断也会读取 */
-static uint32_t s_alarmStart = 0;    /* 当前报警阶段起始时刻 */
-static uint32_t s_alarmTick  = 0;    /* 红灯翻转时刻 */
-static uint8_t  s_readPending = 0;   /* 1=已发读请求，等待回包 */
-static uint32_t s_readRequestTick = 0;/* 读请求发出时刻，用于 10s 超时 */
-
+static Led_t        led_r;            /* LED_R(PB6)：报警红灯 */
+static Led_t        led_g;            /* LED_G(PB5)：合闸状态绿灯(亮=合闸,灭=分闸) */
+static MeterSwitch_t meterSwitch;     /* 电表开关对象，命令帧经 USART2 发送 */
+static MeterRx_t    meterRx;          /* 电表回包接收对象，USART2 空闲中断+DMA 接收 */
+static MeterAlarm_t meterAlarm;       /* 通讯故障/越限报警状态机对象 */
+static MeterLimit_t meterLimit;       /* 过压/过流越限检测对象 */
+static Sound_t      sound;            /* 提示音与报警节拍对象 */
+static Watchdog_t   watchdog;         /* 独立看门狗对象 */
+static Lora_t       lora;             /* LoRa 模块对象(UART5 PC12/PD2) */
+static LoraReport_t loraReport;       /* LoRa 210 协议上报对象 */
+static MeterData_t  s_meterData;      /* 最新电表数据缓存（含原始帧，供上报） */
+static uint8_t      s_meterDataValid = 0;  /* 1=已收到至少一帧有效数据 */
+static Beeper_t     beep;             /* 蜂鸣器(PC0)，三极管低电平导通：静音电平=高 */
+static uint32_t     s_lastReportTick = 0;  /* 上次 LoRa 上报时刻 */
 
 /* 私有函数 *****************************************************************/
 
-/**
-  * @brief  页面0：学生信息
-  */
-static void Page_Student(void)
+/* 报警是否成立（传入 UI 作为 error/normal 显示依据：通讯故障或过压/过流） */
+static uint8_t SmartMeter_AlarmActive(void)
 {
-	OLED_ShowString(1, 1, "郑锦康");
-	OLED_ShowString(2, 1, "202410088101");
+	return meterAlarm.IsAlarmActive(&meterAlarm) ? 1U : 0U;
 }
 
-/**
-  * @brief  页面1：电压 / 电流 / 总功率（电表真实数据）
-  */
-static void Page_Electric(void)
+/* 用当前缓存数据与报警状态刷新当前页 */
+static void SmartMeter_ShowCurrentPage(void)
 {
-	char buf[22];
-	uint32_t v, c, p;
-
-	if (!s_meterDataValid)
-	{
-		OLED_ShowString(1, 1, "电压:---.-V");
-		OLED_ShowString(2, 1, "电流:--.--A");
-		OLED_ShowString(3, 1, "功率:----W");
-		return;
-	}
-
-	/* newlib-nano 不支持 %f，改为整数拆分：x10 / x100 后拆分显示 */
-	v = (uint32_t)(s_meterData.Voltage * 10.0f + 0.5f);   /* 电压 x10 */
-	c = (uint32_t)(s_meterData.Current * 100.0f + 0.5f);  /* 电流 x100 */
-	p = (uint32_t)(s_meterData.Power + 0.5f);             /* 功率取整 */
-
-	sprintf(buf, "电压:%u.%uV", (unsigned)(v / 10), (unsigned)(v % 10));
-	OLED_ShowString(1, 1, buf);
-	sprintf(buf, "电流:%u.%02uA", (unsigned)(c / 100), (unsigned)(c % 100));
-	OLED_ShowString(2, 1, buf);
-	sprintf(buf, "功率:%uW", (unsigned)p);
-	OLED_ShowString(3, 1, buf);
+	meterUi.Show(&meterUi, &s_meterData, s_meterDataValid, SmartMeter_AlarmActive());
 }
-
-/**
-  * @brief  页面2：功率因素 / 频率 / 电量（电表真实数据；开关状态已移到报警页）
-  */
-static void Page_Param(void)
-{
-	char buf[22];
-	uint32_t pf, f, e;
-
-	if (!s_meterDataValid)
-	{
-		OLED_ShowString(1, 1, "功率因素: ---");
-		OLED_ShowString(2, 1, "频率:--.--Hz");
-		OLED_ShowString(3, 1, "电量:--.--kWh");
-		return;
-	}
-
-	/* 同样避开 %f：功率因数 x100（OLED 一行放不下 3 位小数），频率/电量 x100 */
-	pf = (uint32_t)(s_meterData.PowerFactor * 100.0f + 0.5f);
-	f  = (uint32_t)(s_meterData.Frequency  * 100.0f  + 0.5f);
-	e  = (uint32_t)(s_meterData.Energy     * 100.0f  + 0.5f);
-
-	sprintf(buf, "功率因素:%u.%02u", (unsigned)(pf / 100), (unsigned)(pf % 100));
-	OLED_ShowString(1, 1, buf);
-	sprintf(buf, "频率:%u.%02uHz", (unsigned)(f / 100), (unsigned)(f % 100));
-	OLED_ShowString(2, 1, buf);
-	sprintf(buf, "电量:%u.%02ukWh", (unsigned)(e / 100), (unsigned)(e % 100));
-	OLED_ShowString(3, 1, buf);
-}
-
-/**
-  * @brief  页面3：报警页（第二行显示报警状态，第四行显示开关状态）
-  * @note   报警时由 SmartMeter_PollMeterData 强制跳转到本页
-  */
-static void Page_Alarm(void)
-{
-	char buf[22];
-
-	OLED_ShowString(1, 1, "Meter Status");
-	if (s_alarmState != ALARM_IDLE)
-	{
-		OLED_ShowString(2, 1, "error");      /* 10s 无回包报警 */
-	}
-	else
-	{
-		OLED_ShowString(2, 1, "normal");
-	}
-
-	/* 开关状态是状态量：显示 ON/OFF，避免把 0x55/0xAA 打印成 85/170 等多位数字 */
-	sprintf(buf, "switch:%s", s_meterData.SwitchState ? "ON" : "OFF");
-	OLED_ShowString(4, 1, buf);
-}
-
-/**
-  * @brief  页面4：image_miyan
-  */
-static void Page_Image(void)
-{
-	OLED_ShowImage(1, 1, 128, 64, image_miyan[0]);
-}
-
-/**
-  * @brief  刷新当前页面（由 main 循环调用，避免在中断里做 I2C 操作）
-  */
-static void SmartMeter_ShowPage(void)
-{
-	if (!OledOk)
-	{
-		return;                       /* OLED 未接入，跳过显示 */
-	}
-
-	OLED_Clear();
-	switch (PageIndex)
-	{
-	case 0: Page_Student();  break;
-	case 1: Page_Electric(); break;
-	case 2: Page_Param();    break;
-	case 3: Page_Alarm();    break;
-	case 4: Page_Image();    break;
-	default: break;
-	}
-}
-
 
 /* 公有函数 *****************************************************************/
 
 /**
-  * @brief  应用层初始化：OLED 检测、三路按键、蜂鸣器软件 PWM、启动 TIM1 10ms 中断
+  * @brief  应用层初始化：看门狗/UI/按键/LED/蜂鸣器/电表收发/LoRa 上报/报警，启动 TIM1 10ms 中断
   */
 void SmartMeter_Init(void)
 {
-	/* USART1 已由 main() 中 MX_USART1_UART_Init() 初始化，printf 可直接使用 */
+	uint32_t primask;
+
 	printf("System boot, USART1 115200 ready\r\n");
 
-	OledOk = OLED_Check();                /* 检测 OLED 设备（I2C 应答探测） */
+	/* 先启动看门狗：后级初始化异常也能自动复位恢复（标称 3s，主循环喂狗） */
+	Watchdog_Init(&watchdog, WATCHDOG_TIMEOUT_MS);
+	printf("IWDG enabled: timeout about %ums\r\n", (unsigned)WATCHDOG_TIMEOUT_MS);
 
-	if (OledOk)
-	{
-		printf("OLED device detected\r\n");
-		OLED_Init();
-		OLED_Clear();
-	}
-	else
-	{
-		printf("OLED device NOT detected! Check wiring(SCL=PB10,SDA=PB11)\r\n");
-	}
+	MeterUi_Init(&meterUi);               /* 构造 UI 对象：绑定方法并检测/初始化 OLED */
 
 	/* 三路按键：使用 CubeMX 生成的宏，均为低电平有效（按下接地，内部上拉） */
 	Button_Init(&k1, K1_GPIO_Port, K1_Pin, BUTTON_ACTIVE_LOW);
 	Button_Init(&k3, K3_GPIO_Port, K3_Pin, BUTTON_ACTIVE_LOW);
 	Button_Init(&k2, K2_GPIO_Port, K2_Pin, BUTTON_ACTIVE_LOW);
 
-	/* 两路 LED：使用 CubeMX 生成的宏，均为低电平点亮（共阳接法） */
+	/* 两路 LED：红灯=报警，绿灯=合闸指示，均为低电平点亮（共阳接法） */
 	Led_Init(&led_r, LED_R_GPIO_Port, LED_R_Pin, LED_ACTIVE_LOW);
-	led_r.On(&led_r);                   /* LED_R default ON at power-up */
+	led_r.Off(&led_r);                    /* 正常无报警时红灯灭 */
 	Led_Init(&led_g, LED_G_GPIO_Port, LED_G_Pin, LED_ACTIVE_LOW);
-	led_g.On(&led_g);                   /* LED_G default ON at power-up */
-	Beeper_Init(&beep, BEEP_GPIO_Port, BEEP_Pin, BEEPER_ACTIVE_LOW);  /* 硬件低电平导通(三极管)：有效/鸣叫=低，静音=高 */
-	beep.SetDuty(&beep, BEEPER_DUTY_PERCENT);    /* 占空比 10%：100ms 周期内低电平(响) 10ms、高电平(停) 90ms */
-	printf("Beeper: soft-PWM 10Hz(100ms), LOW active 10ms, duty %u%%\r\n", (unsigned)beep.GetDuty(&beep));
+	led_g.Off(&led_g);                    /* 初始分闸指示：绿灯灭 */
+
+	Beeper_Init(&beep, BEEP_GPIO_Port, BEEP_Pin, BEEPER_ACTIVE_LOW);  /* 低电平导通(三极管)：鸣叫=低，静音=高 */
+	Sound_Init(&sound, &beep);            /* 提示音模块：100% 占空比通断成节拍 */
+	printf("Beeper: active-low rhythm mode, duty %u%%, boot/key/alarm ready\r\n",
+	       (unsigned)beep.GetDuty(&beep));
 
 	MeterSwitch_Init(&meterSwitch);       /* 构造函数：绑定帧生成与发送方法 */
 	if (meterSwitch.On(&meterSwitch))     /* 上电默认合闸，参考 ver1111 */
 	{
+		led_g.On(&led_g);                 /* 合闸命令已发：绿灯先指示合闸，后续按回包同步 */
 		printf("Meter switch: ON (power-up)\r\n");
 	}
 	else
@@ -233,7 +113,7 @@ void SmartMeter_Init(void)
 		printf("Meter switch ON command FAILED\r\n");
 	}
 
-	if (!MeterRx_Init(&meterRx))      /* 启动 USART2 单字节中断接收 */
+	if (!MeterRx_Init(&meterRx))      /* 启动 USART2 空闲中断+DMA 接收 */
 	{
 		printf("Meter RX start FAILED\r\n");
 	}
@@ -242,21 +122,44 @@ void SmartMeter_Init(void)
 		printf("Meter RX started\r\n");
 	}
 
-	PageIndex = 0;
-	SmartMeter_ShowPage();                /* 上电显示第 0 页 */
-
-	HAL_TIM_Base_Start_IT(&htim1);        /* 启动 TIM1 更新中断：10ms 时隙，软件 PWM 由此推进 */
-
-	if (BEEPER_BOOT_BEEP_MS > 0U)
+	MeterAlarm_Init(&meterAlarm, &led_r);   /* 故障/越限报警状态机对象，绑定报警红灯 */
+	MeterLimit_Init(&meterLimit);           /* 过压/过流检测对象（编译期阈值+回差） */
 	{
-		beep.On(&beep);                    /* 上电自检：低电平有效 PWM 短鸣，确认蜂鸣器硬件可用 */
-		HAL_Delay(BEEPER_BOOT_BEEP_MS);
-		beep.Off(&beep);
+		uint32_t ovt = (uint32_t)(METER_LIMIT_OV_TRIP_V * 10.0f + 0.5f);
+		uint32_t ovc = (uint32_t)(METER_LIMIT_OV_CLEAR_V * 10.0f + 0.5f);
+		uint32_t oct = (uint32_t)(METER_LIMIT_OC_TRIP_A * 100.0f + 0.5f);
+		uint32_t occ = (uint32_t)(METER_LIMIT_OC_CLEAR_A * 100.0f + 0.5f);
+
+		printf("Limit thresholds%s: OV >%u.%uV clear <%u.%uV, OC >%u.%02uA clear <%u.%02uA\r\n",
+		       (METER_LIMIT_TEST_MODE != 0U) ? " [TEST]" : "",
+		       (unsigned)(ovt / 10U), (unsigned)(ovt % 10U),
+		       (unsigned)(ovc / 10U), (unsigned)(ovc % 10U),
+		       (unsigned)(oct / 100U), (unsigned)(oct % 100U),
+		       (unsigned)(occ / 100U), (unsigned)(occ % 100U));
 	}
+
+	/* LoRa 上报：UART5 已由 main() 中 MX_UART5_Init() 初始化（115200-8-N-1） */
+	Lora_Init(&lora, &huart5);
+	LoraReport_Init(&loraReport, &lora);
+	s_meterDataValid  = 0U;
+	s_lastReportTick  = HAL_GetTick();
+	printf("LoRa ready: UART5 115200-8N1, node 0x%02X, report %us\r\n",
+	       (unsigned)loraReport.NodeAddr, (unsigned)(LORA_REPORT_PERIOD_MS / 1000U));
+
+	meterUi.SetPage(&meterUi, 0U, &s_meterData, s_meterDataValid, SmartMeter_AlarmActive());
+
+	HAL_TIM_Base_Start_IT(&htim1);        /* 启动 TIM1 更新中断：10ms 时隙，软件 PWM/提示音节拍由此推进 */
+
+	/* 初始化期间屏蔽按键中断事件（避免上电噪声误触发），再启动开机提示音 */
+	primask = __get_PRIMASK();
+	__disable_irq();
+	s_keyEvents = 0U;
+	__set_PRIMASK(primask);
+	sound.PlayBoot(&sound);               /* 上电提示音：三短一长节奏(有源蜂鸣器节拍) */
 }
 
 /**
-  * @brief  读取并清除按键事件位图（main 循环调用）
+  * @brief  读取并清除按键事件位图
   * @retval 位图：SM_KEY_K1 / SM_KEY_K2 / SM_KEY_K3
   */
 uint8_t SmartMeter_GetKeys(void)
@@ -273,11 +176,58 @@ uint8_t SmartMeter_GetKeys(void)
 }
 
 /**
+  * @brief  处理按键事件：K1 下一页(上翻)、K2 上一页(下翻)、K3 拉合闸
+  * @note   每次按下都有短提示音；K3 命令发送成功再补"短-短"确认音并同步绿灯
+  */
+void SmartMeter_ProcessKeys(void)
+{
+	uint8_t keys = SmartMeter_GetKeys();
+
+	if ((keys & SM_KEY_K1) != 0U)
+	{
+		sound.PlayKey(&sound);            /* 翻页按键提示声 */
+		SmartMeter_ChangePage(1);
+		printf("SW1 pressed -> page %u\r\n", (unsigned)SmartMeter_GetPage());
+	}
+
+	if ((keys & SM_KEY_K2) != 0U)
+	{
+		sound.PlayKey(&sound);            /* 翻页按键提示声 */
+		SmartMeter_ChangePage(-1);
+		printf("SW2 pressed -> page %u\r\n", (unsigned)SmartMeter_GetPage());
+	}
+
+	if ((keys & SM_KEY_K3) != 0U)
+	{
+		sound.PlayKey(&sound);            /* 按键提示声 */
+		if (SmartMeter_ToggleMeterSwitch())
+		{
+			bool on = SmartMeter_IsMeterSwitchOn();
+
+			if (on)
+			{
+				led_g.On(&led_g);         /* 绿灯亮=合闸 */
+			}
+			else
+			{
+				led_g.Off(&led_g);        /* 绿灯灭=分闸 */
+			}
+			sound.PlaySwitchAck(&sound);  /* 拉合闸动作确认音：短-短两声 */
+			printf("SW3 pressed -> meter switch %s\r\n", on ? "ON" : "OFF");
+		}
+		else
+		{
+			printf("SW3 pressed -> meter switch command FAILED\r\n");
+		}
+	}
+}
+
+/**
   * @brief  获取当前页面索引
   */
 uint8_t SmartMeter_GetPage(void)
 {
-	return PageIndex;
+	return meterUi.GetPage(&meterUi);
 }
 
 /**
@@ -286,38 +236,23 @@ uint8_t SmartMeter_GetPage(void)
   */
 void SmartMeter_ChangePage(int8_t delta)
 {
-	int16_t next = (int16_t)PageIndex + delta;
-
-	if (next >= PAGE_MAX)
-	{
-		next = 0;                         /* 越过末页 -> 回到首页 */
-	}
-	else if (next < 0)
-	{
-		next = PAGE_MAX - 1;              /* 低于首页 -> 跳到末页 */
-	}
-
-	PageIndex = (uint8_t)next;
-	SmartMeter_ShowPage();
+	meterUi.ChangePage(&meterUi, delta, &s_meterData, s_meterDataValid, SmartMeter_AlarmActive());
 }
 
 /**
   * @brief  定时器更新中断回调（TIM1, 10ms 时隙）
-  * @note   每次调用 beep.Tick() 推进软件 PWM(100ms 周期 = 10Hz，占空比 10%) 蜂鸣器；
-  *         同时做一次按键状态机扫描（10ms 采样，连续 2 次稳定确认）；
+  * @note   每次调用推进软件 PWM 与提示音节拍，并做一次按键状态机扫描；
   *         不切页、不在中断里 printf
   */
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 {
-	uint8_t anyPressed;
-	static uint8_t lastAnyPressed = 0;
-
 	if (htim->Instance != TIM1)
 	{
 		return;
 	}
 
-	beep.Tick(&beep);                    /* 10ms 时隙：软件 PWM 步进（周期 100ms，低电平有效 10ms） */
+	beep.Tick(&beep);                    /* 10ms 时隙：软件 PWM 步进（100% 占空比下保持稳定导通） */
+	sound.Tick(&sound);                  /* 10ms 时隙：推进开机/按键/报警节拍 */
 
 	/* 每 10ms 扫描一次；只在"确认按下"的那一瞬间置位，避免按住连发 */
 	if (k1.Scan(&k1) == BUTTON_EVT_DOWN)
@@ -332,27 +267,7 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 	{
 		s_keyEvents |= SM_KEY_K3;
 	}
-
-	/* 任意按键按下 -> LED_R 熄灭；松开 -> LED_R 点亮（读实时电平，带缓存避免频繁写 GPIO）
-	   报警闪烁期间 LED_R 由报警状态机独占，跳过按键联动，避免打断闪烁 */
-	if (s_alarmState == ALARM_IDLE)
-	{
-		anyPressed = (k1.IsPressed(&k1) || k2.IsPressed(&k2) || k3.IsPressed(&k3)) ? 1 : 0;
-		if (anyPressed != lastAnyPressed)
-		{
-			lastAnyPressed = anyPressed;
-			if (anyPressed)
-			{
-				led_r.Off(&led_r);
-			}
-			else
-			{
-				led_r.On(&led_r);
-			}
-		}
-	}
 }
-
 
 /**
   * @brief  LED 控制：绿灯翻转
@@ -360,10 +275,10 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 void SmartMeter_ToggleGreenLed(void)
 {
 	led_g.Toggle(&led_g);
-} 
+}
 
 /**
-  * @brief  LED 控制：红灯翻转（保留接口，当前未使用）
+  * @brief  LED 控制：红灯翻转（保留接口，报警输出由 meter_alarm 独占）
   */
 void SmartMeter_ToggleRedLed(void)
 {
@@ -371,7 +286,7 @@ void SmartMeter_ToggleRedLed(void)
 }
 
 /**
-  * @brief  SW3：翻转电表开关（经 USART2 发分/合闸命令）
+  * @brief  SW3：翻转电表开关（经 USART2 发合/分闸命令）
   * @retval true=命令发送成功 false=发送失败（状态不变）
   */
 bool SmartMeter_ToggleMeterSwitch(void)
@@ -380,7 +295,7 @@ bool SmartMeter_ToggleMeterSwitch(void)
 }
 
 /**
-  * @brief  读取当前电表开关状态
+  * @brief  读取当前电表开关状态（由电表回包同步）
   * @retval true=合闸 false=分闸
   */
 bool SmartMeter_IsMeterSwitchOn(void)
@@ -388,41 +303,91 @@ bool SmartMeter_IsMeterSwitchOn(void)
 	return meterSwitch.Get(&meterSwitch);
 }
 
+bool SmartMeter_IsCommFault(void)
+{
+	return meterAlarm.IsCommFault(&meterAlarm);
+}
+
+bool SmartMeter_IsLimitAlarm(void)
+{
+	return meterAlarm.IsLimitAlarm(&meterAlarm);
+}
+
+bool SmartMeter_IsAlarmActive(void)
+{
+	return meterAlarm.IsAlarmActive(&meterAlarm);
+}
+
 /**
-  * @brief  周期请求电表数据并打印解析结果（主循环调用）
-  * @note   每 3 秒发一次读寄存器命令，收到完整 27 字节帧后 printf
+  * @brief  周期请求电表数据、越限/通讯报警、刷新显示、LoRa 上报并喂狗（主循环调用）
+  * @note   每 3 秒发一次读寄存器命令，收到 27 字节帧后解析并更新；
+  *         每 10 秒将最近一帧有效数据经 LoRa(UART5) 发往平台（无有效数据则跳过）
   */
 void SmartMeter_PollMeterData(void)
 {
 	static uint32_t lastRequest = 0;
 	uint32_t now = HAL_GetTick();
 	MeterData_t data;
+	MeterAlarmEvent_t alarmEvt;
+
+	watchdog.Feed(&watchdog);            /* 主循环存活喂狗（IWDG 约 3s） */
+
+	meterUi.Poll(&meterUi);              /* 推进 OLED DMA 刷新（发送完成后补发挂起帧） */
 
 	/* 每 3 秒发一次读请求；只有当前没有未完成的请求时才重新起算 10s 超时 */
-	if ((uint32_t)(now - lastRequest) >= 3000U)
+	if ((uint32_t)(now - lastRequest) >= METER_POLL_PERIOD_MS)
 	{
 		lastRequest = now;
-		if (!s_readPending)
-		{
-			s_readPending = 1;
-			s_readRequestTick = now;         /* 本次等待的 10s 超时基准 */
-		}
+		meterAlarm.RequestSent(&meterAlarm, now);
 		if (!meterSwitch.Read(&meterSwitch))
 		{
 			printf("Meter read request FAILED\r\n");
 		}
 	}
 
-	/* 收到完整帧：更新缓存、清除等待标志、刷新当前页 */
+	/* 收到完整帧：更新缓存、同步开关状态/绿灯、越限检测、解除通讯故障、刷新页面 */
 	if (meterRx.Take(&meterRx, &data))
 	{
-		s_meterData = data;               /* 缓存真实数据，供 OLED 页面读取 */
-		s_meterDataValid = 1;
-		s_readPending = 0;                /* 已回包，结束本次等待 */
-		if (s_alarmState == ALARM_DONE)
+		uint8_t prevComm  = meterAlarm.IsCommFault(&meterAlarm) ? 1U : 0U;
+		uint8_t prevLimit = meterAlarm.IsLimitAlarm(&meterAlarm) ? 1U : 0U;
+		uint8_t flags;
+
+		s_meterData = data;               /* 缓存真实数据（含原始帧），供 OLED/上报读取 */
+		s_meterDataValid = 1U;
+
+		/* 用实际回包的拉合闸状态同步软件状态与绿灯，避免脱步 */
+		meterSwitch.SyncState(&meterSwitch, (data.SwitchState != 0U));
+		if (data.SwitchState != 0U)
 		{
-			s_alarmState = ALARM_IDLE;     /* 数据恢复：解除报警，允许下次再报 */
+			led_g.On(&led_g);             /* 绿灯亮=合闸 */
 		}
+		else
+		{
+			led_g.Off(&led_g);            /* 绿灯灭=分闸 */
+		}
+
+		meterAlarm.DataReceived(&meterAlarm);   /* 收到有效帧：清除等待与通讯故障 */
+
+		/* 过压/过流越限检测（带迟滞），结果交给报警状态机统一驱动红灯/声音 */
+		flags = meterLimit.Update(&meterLimit, data.Voltage, data.Current);
+		meterAlarm.SetLimit(&meterAlarm, (flags != 0U) ? true : false);
+
+		if ((prevComm != 0U) && !meterAlarm.IsCommFault(&meterAlarm))
+		{
+			printf("Meter communication recovered\r\n");
+		}
+		if ((flags != 0U) && (prevLimit == 0U))
+		{
+			printf("ALARM: over-limit (%s%s)\r\n",
+			       ((flags & METER_LIMIT_FLAG_OV) != 0U) ? "OV" : "",
+			       ((flags & METER_LIMIT_FLAG_OC) != 0U) ?
+			       (((flags & METER_LIMIT_FLAG_OV) != 0U) ? "+OC" : "OC") : "");
+		}
+		else if ((flags == 0U) && (prevLimit != 0U))
+		{
+			printf("Alarm cleared: voltage/current back in range\r\n");
+		}
+
 		{
 			uint32_t v = (uint32_t)(data.Voltage     * 10.0f  + 0.5f);
 			uint32_t c = (uint32_t)(data.Current     * 100.0f + 0.5f);
@@ -439,50 +404,48 @@ void SmartMeter_PollMeterData(void)
 			       (int)data.SwitchState);
 		}
 
-		SmartMeter_ShowPage();            /* 数据更新后刷新当前 OLED 页面 */
+		SmartMeter_ShowCurrentPage();     /* 数据更新后刷新当前 OLED 页面 */
 	}
 
-	/* 报警状态机：非阻塞，基于 1ms 系统定时器推进 */
-	switch (s_alarmState)
+	/* LoRa 平台上报：固定每 10s 一个上报时隙；尚未收到有效数据则跳过本次 */
+	if ((uint32_t)(now - s_lastReportTick) >= LORA_REPORT_PERIOD_MS)
 	{
-	case ALARM_IDLE:
-		if (s_readPending && (uint32_t)(now - s_readRequestTick) >= METER_REPLY_TIMEOUT_MS)
+		s_lastReportTick = now;
+		if (s_meterDataValid)
 		{
-			printf("Meter timeout: no reply in 10s\r\n");
-			s_alarmState = ALARM_BLINK;
-			s_alarmStart = now;
-			s_alarmTick  = now;
-			led_r.On(&led_r);              /* 从点亮开始闪烁 */
+			if (loraReport.SendFrame(&loraReport, s_meterData.Raw))
+			{
+				printf("LoRa report sent (%u bytes, node 0x%02X)\r\n",
+				       (unsigned)LORA_REPORT_FRAME_LEN, (unsigned)loraReport.NodeAddr);
+			}
+			else
+			{
+				printf("LoRa report FAILED\r\n");
+			}
 		}
-		break;
+	}
 
-	case ALARM_BLINK:
-		if ((uint32_t)(now - s_alarmTick) >= ALARM_BLINK_STEP_MS)
-		{
-			s_alarmTick = now;
-			led_r.Toggle(&led_r);          /* 每 0.4s 翻转一次 */
-		}
-		if ((uint32_t)(now - s_alarmStart) >= ALARM_BLINK_TOTAL_MS)
-		{
-			led_r.Off(&led_r);
-			/* beep.On(&beep); */            /* 已注释：收不到串口2(电表)回包报警时不再蜂鸣 */
-			s_alarmState = ALARM_BEEP;
-			s_alarmStart = now;
-		}
-		break;
+	/* 报警状态机：非阻塞推进（10s 超时、红灯闪烁）；通讯故障成立时强制跳报警页 */
+	alarmEvt = meterAlarm.Poll(&meterAlarm, now);
+	if (alarmEvt == METER_ALARM_EVT_PAGE)
+	{
+		printf("Meter timeout: no reply in %us -> communication fault\r\n",
+		       (unsigned)(METER_ALARM_TIMEOUT_MS / 1000U));
+		meterUi.SetPage(&meterUi, METER_UI_PAGE_ALARM,
+		                &s_meterData, s_meterDataValid, SmartMeter_AlarmActive());
+	}
 
-	case ALARM_BEEP:
-		if ((uint32_t)(now - s_alarmStart) >= ALARM_BEEP_MS)
-		{
-			beep.Off(&beep);               /* 保持静音电平(高)，确保蜂鸣器不响 */
-			PageIndex = PAGE_ALARM;        /* 强制跳转到报警页 */
-			SmartMeter_ShowPage();
-			s_alarmState = ALARM_DONE;
-		}
-		break;
-
-	case ALARM_DONE:
-	default:
-		break;                           /* 停留在报警页，直到数据恢复 */
+	/* 声音模式同步：通讯故障慢滴 > 越限急促鸣 > 无背景报警音 */
+	if (meterAlarm.IsCommFault(&meterAlarm))
+	{
+		sound.SetAlarm(&sound, SOUND_ALARM_COMM);
+	}
+	else if (meterAlarm.IsLimitAlarm(&meterAlarm))
+	{
+		sound.SetAlarm(&sound, SOUND_ALARM_LIMIT);
+	}
+	else
+	{
+		sound.SetAlarm(&sound, SOUND_ALARM_NONE);
 	}
 }

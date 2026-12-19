@@ -10,7 +10,6 @@
 #include "main.h"
 #include "dma.h"
 #include "i2c.h"
-#include "stm32f1xx_hal_gpio.h"
 #include "tim.h"
 #include "usart.h"
 #include "gpio.h"
@@ -87,9 +86,8 @@ int main(void)
   MX_I2C2_Init();
   MX_USART1_UART_Init();
   MX_USART2_UART_Init();
+  MX_UART5_Init();
   /* USER CODE BEGIN 2 */
-  //HAL_GPIO_WritePin(BEEP_GPIO_Port, BEEP_Pin, GPIO_PIN_SET);
-  //HAL_GPIO_WritePin(LED_G_GPIO_Port, LED_G_Pin, GPIO_PIN_RESET);
   SmartMeter_Init();    /* app init: OLED + keys + beeper soft-PWM + TIM1 10ms */
   /* USER CODE END 2 */
 
@@ -100,34 +98,8 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-    static uint32_t lastHeartbeat = 0;
-
-    uint8_t keys = SmartMeter_GetKeys();   /* consume debounced key events from ISR */
-
-    if (keys & SM_KEY_K1)
-    {
-      SmartMeter_ChangePage(1);           /* SW1: next page (wrap at last) */
-      printf("SW1 pressed -> page %d\r\n", SmartMeter_GetPage());
-    }
-    if (keys & SM_KEY_K2)
-    {
-      SmartMeter_ChangePage(-1);          /* SW2: prev page (wrap at first) */
-      printf("SW2 pressed -> page %d\r\n", SmartMeter_GetPage());
-    }
-    if (keys & SM_KEY_K3)
-    {
-      if (SmartMeter_ToggleMeterSwitch())
-      {
-        printf("SW3 pressed -> meter switch %s\r\n",
-               SmartMeter_IsMeterSwitchOn() ? "ON" : "OFF");
-      }
-      else
-      {
-        printf("SW3 pressed -> meter switch command FAILED\r\n");
-      }
-    }
-
-    SmartMeter_PollMeterData();  /* request meter data every 3 seconds */
+    SmartMeter_ProcessKeys();   /* handle debounced key events (page/sound/switch) */
+    SmartMeter_PollMeterData(); /* meter poll, alarms, LoRa report, watchdog feed */
   }
   /* USER CODE END 3 */
 }

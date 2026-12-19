@@ -101,6 +101,12 @@ static bool MeterSwitch_Get(MeterSwitch_t *self)
     return self->IsOn;
 }
 
+/* 由电表回包同步实际开关状态：只更新记录，不发送命令 */
+static void MeterSwitch_SyncState(MeterSwitch_t *self, bool on)
+{
+    self->IsOn = on;
+}
+
 /* 构造函数 ------------------------------------------------------------------*/
 void MeterSwitch_Init(MeterSwitch_t *sw)
 {
@@ -116,4 +122,5 @@ void MeterSwitch_Init(MeterSwitch_t *sw)
     sw->Read          = MeterSwitch_Read;
     sw->Toggle        = MeterSwitch_Toggle;
     sw->Get           = MeterSwitch_Get;
+    sw->SyncState     = MeterSwitch_SyncState;
 }

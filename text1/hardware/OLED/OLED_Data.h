@@ -20,11 +20,6 @@ extern const uint8_t OLED_F6x8[][6];
 /*汉字字模数据声明*/
 extern const ChineseCell_t OLED_CF16x16[];
 
-/*图像数据声明*/
-extern const uint8_t Diode[];
-/*按照上面的格式，在这个位置加入新的图像数据声明*/
-extern const unsigned char image_miyan[1][1024];
-
 #endif
 
 

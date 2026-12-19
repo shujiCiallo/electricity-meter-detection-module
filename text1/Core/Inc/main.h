@@ -59,6 +59,8 @@ void Error_Handler(void);
 /* Private defines -----------------------------------------------------------*/
 #define K1_Pin GPIO_PIN_13
 #define K1_GPIO_Port GPIOC
+#define BEEP_Pin GPIO_PIN_0
+#define BEEP_GPIO_Port GPIOC
 #define LED_G_Pin GPIO_PIN_5
 #define LED_G_GPIO_Port GPIOB
 #define LED_R_Pin GPIO_PIN_6
@@ -67,8 +69,6 @@ void Error_Handler(void);
 #define K3_GPIO_Port GPIOB
 #define K2_Pin GPIO_PIN_9
 #define K2_GPIO_Port GPIOB
-#define BEEP_Pin GPIO_PIN_0
-#define BEEP_GPIO_Port GPIOC
 
 /* USER CODE BEGIN Private defines */
 

@@ -37,3 +37,8 @@
 **/__pycache__/
 **/.DS_Store
 **/Thumbs.db
+
+# 参考资料与 AI 调试技能（只保留 text1 源码入库）
+/Energy_Data_SendIOT-LG210-261214/
+/OLED-UI-DLT645 - Key-DB-Ver1.0-231207/
+/text1/.agents/

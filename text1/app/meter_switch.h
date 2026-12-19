@@ -28,6 +28,7 @@ struct _MeterSwitch
     bool (*Read)(MeterSwitch_t *self);               /* 请求电表上报数据 */
     bool (*Toggle)(MeterSwitch_t *self);             /* 开/关翻转 */
     bool (*Get)(MeterSwitch_t *self);                /* 读取当前状态 */
+    void (*SyncState)(MeterSwitch_t *self, bool on); /* 由实际回包同步开关状态（不发命令） */
 };
 
 /* 构造函数：绑定方法并置初始状态为分闸，由 smart_meter 上电时合闸 */

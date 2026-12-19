@@ -27,7 +27,11 @@
 "text1\oled_2.o"
 "text1\oled_data_3.o"
 "text1\button.o"
+"text1\led.o"
+"text1\beeper.o"
 "text1\smart_meter.o"
+"text1\meter_switch.o"
+"text1\meter_rx.o"
 "text1\serial.o"
 --library_type=microlib --strict --scatter "text1\text1.sct"
 --summary_stderr --info summarysizes --map --load_addr_map_info --xref --callgraph --symbols

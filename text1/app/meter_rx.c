@@ -1,10 +1,9 @@
 /**
   ******************************************************************************
   * @file    meter_rx.c
-  * @brief   电表回包接收与解析：USART2 单字节中断接收，01 04 包头 + 27 字节帧
+  * @brief   电表回包接收与解析：USART2 空闲中断 + DMA 接收，01 04 包头 + 27 字节帧
   *          （帧结构参考 ver1111 bsp_UART.h / bsp_DLT645.c）
-  ******************************************************************************
-  */
+  ******************************************************************************/
 #include "meter_rx.h"
 #include "usart.h"
 #include <string.h>
@@ -16,9 +15,15 @@
 
 /* 当前活动实例：HAL 回调为全局函数，通过它访问对象 */
 static MeterRx_t *s_active = 0;
-static uint8_t s_rxByte = 0;              /* 单字节中断接收缓冲 */
+static uint8_t s_rxDmaBuf[METER_RX_DMA_BUF_SIZE];   /* DMA 接收缓冲 */
 
 /* 私有函数 ------------------------------------------------------------------*/
+
+/* 启动/重启 USART2 空闲中断 + DMA 接收（普通模式，一次收到 IDLE/满缓冲后重启） */
+static HAL_StatusTypeDef MeterRx_StartDma(void)
+{
+    return HAL_UARTEx_ReceiveToIdle_DMA(&huart2, s_rxDmaBuf, METER_RX_DMA_BUF_SIZE);
+}
 
 /* 开关状态特征字节：合闸 0x55 / 分闸 0xAA，归一化为 1/0 状态量 */
 static uint16_t MeterRx_DecodeSwitch(const uint8_t *src)
@@ -64,8 +69,8 @@ static void MeterRx_Parse(const uint8_t *src, MeterData_t *out)
     out->SwitchState = MeterRx_DecodeSwitch(src);   /* 归一化状态量，不再暴露裸数值 */
 }
 
-/* 中断里喂入一个字节：状态机组包，收满后置 FrameReady */
-static void MeterRx_Feed_Impl(MeterRx_t *self, uint8_t byte)
+/* 喂入一个字节：状态机组包，收满后置 FrameReady */
+static void MeterRx_FeedByte(MeterRx_t *self, uint8_t byte)
 {
     uint32_t now = HAL_GetTick();
 
@@ -106,6 +111,7 @@ static void MeterRx_Feed_Impl(MeterRx_t *self, uint8_t byte)
         self->Raw[self->Index++] = byte;
         if (self->Index >= METER_RX_PACKET_SIZE)
         {
+            memcpy(self->Data.Raw, self->Raw, METER_RX_PACKET_SIZE);  /* 保存原始帧供 LoRa 上报 */
             MeterRx_Parse(self->Raw, &self->Data);
             self->State = RX_STATE_IDLE;
             self->Index = 0;
@@ -120,7 +126,23 @@ static void MeterRx_Feed_Impl(MeterRx_t *self, uint8_t byte)
     }
 }
 
-/* 主循环安全取帧：关中断临界区读取，避免与 ISR 竞争 */
+/* 串口回调里喂入一段 DMA 数据（空闲中断或满缓冲时调用） */
+static void MeterRx_OnReceive_Impl(MeterRx_t *self, const uint8_t *data, uint16_t len)
+{
+    uint16_t i;
+
+    if (data == 0)
+    {
+        return;
+    }
+
+    for (i = 0; i < len; i++)
+    {
+        MeterRx_FeedByte(self, data[i]);
+    }
+}
+
+/* 主循环安全取帧：关中断临界区读取，避免与回调竞争 */
 static uint8_t MeterRx_Take_Impl(MeterRx_t *self, MeterData_t *out)
 {
     uint32_t primask = __get_PRIMASK();
@@ -138,7 +160,7 @@ static uint8_t MeterRx_Take_Impl(MeterRx_t *self, MeterData_t *out)
     return 1;
 }
 
-/* 串口错误（溢出/帧错/校验错）：清标志、复位状态机并重启接收 */
+/* 串口错误（溢出/帧错/校验错）：清标志、复位状态机并重启 DMA 接收 */
 static void MeterRx_OnError_Impl(MeterRx_t *self)
 {
     __HAL_UART_CLEAR_OREFLAG(&huart2);
@@ -147,22 +169,30 @@ static void MeterRx_OnError_Impl(MeterRx_t *self)
 
     if (huart2.RxState == HAL_UART_STATE_READY)
     {
-        (void)HAL_UART_Receive_IT(&huart2, &s_rxByte, 1);
+        (void)MeterRx_StartDma();
     }
 }
 
 /* HAL 回调 ------------------------------------------------------------------*/
 
-void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
+/* 空闲中断/DMA 满缓冲事件：取走本次数据后立即重启接收 */
+void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
 {
     if (huart->Instance == USART2)
     {
+        /* 半传输事件仍在 DMA 接收过程中，不处理、不重启 */
+        if (huart->RxEventType == HAL_UART_RXEVENT_HT)
+        {
+            return;
+        }
+
         if (s_active != 0)
         {
-            s_active->Feed(s_active, s_rxByte);
+            s_active->OnReceive(s_active, s_rxDmaBuf, Size);
         }
-        /* HAL 收满 1 字节后会自动关闭接收，必须重启才能继续收 */
-        (void)HAL_UART_Receive_IT(huart, &s_rxByte, 1);
+
+        /* 普通模式下 IDLE/TC 后 HAL 已结束本次接收，必须重启才能收下一帧 */
+        (void)MeterRx_StartDma();
     }
 }
 
@@ -184,12 +214,12 @@ bool MeterRx_Init(MeterRx_t *self)
     self->LastByteTick  = HAL_GetTick();
     self->FrameReady    = 0;
 
-    self->Feed          = MeterRx_Feed_Impl;
+    self->OnReceive     = MeterRx_OnReceive_Impl;
     self->Take          = MeterRx_Take_Impl;
     self->OnError       = MeterRx_OnError_Impl;
 
     s_active = self;
 
-    /* 启动第一字节的中断接收 */
-    return (HAL_UART_Receive_IT(&huart2, &s_rxByte, 1) == HAL_OK);
+    /* 启动 USART2 空闲中断 + DMA 接收 */
+    return (MeterRx_StartDma() == HAL_OK);
 }

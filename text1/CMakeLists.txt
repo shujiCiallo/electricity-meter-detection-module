@@ -33,12 +33,19 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     app/smart_meter.c
     app/meter_switch.c
     app/meter_rx.c
+    app/meter_ui.c
+    app/meter_alarm.c
+    app/meter_limit.c
+    app/sound.c
+    app/lora_report.c
     hardware/Button/Button.c
     hardware/LED/LED.c
     hardware/Beeper/Beeper.c
     hardware/OLED/OLED.c
     hardware/OLED/OLED_Data.c
     hardware/Serial/serial.c
+    hardware/LoRa/Lora.c
+    hardware/Watchdog/Watchdog.c
 )
 
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
@@ -49,6 +56,8 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     hardware/Button
     hardware/LED
     hardware/Beeper
+    hardware/LoRa
+    hardware/Watchdog
 )
 
 # ------------------------------------------------------------------------------

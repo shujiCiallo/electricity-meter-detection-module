@@ -31,6 +31,7 @@
 void OLED_Init(void);
 uint8_t OLED_Check(void);
 void OLED_Clear(void);
+void OLED_Update(void);          /* 将显存中变化的页批量发送到 OLED（DMA 非阻塞） */
 void OLED_ShowChar(uint8_t Line, uint8_t Column, char Char);
 void OLED_ShowChinese(uint8_t Line, uint8_t Column, char *String);
 void OLED_ShowString(uint8_t Line, uint8_t Column, char *String);
@@ -38,11 +39,6 @@ void OLED_ShowNum(uint8_t Line, uint8_t Column, uint32_t Number, uint8_t Length)
 void OLED_ShowSignedNum(uint8_t Line, uint8_t Column, int32_t Number, uint8_t Length);
 void OLED_ShowHexNum(uint8_t Line, uint8_t Column, uint32_t Number, uint8_t Length);
 void OLED_ShowBinNum(uint8_t Line, uint8_t Column, uint32_t Number, uint8_t Length);
-void OLED_ShowImage(uint8_t Line, uint8_t Column, uint8_t Width, uint8_t Height, const uint8_t *Image);
 /*********************函数声明*/
 
-#endif
-
-
-/*****************江协科技|版权所有****************/
-/*****************jiangxiekeji.com*****************/
+#endif /* __OLED_H */
