@@ -466,7 +466,7 @@ void SmartMeter_PollMeterData(void)
 		if ((uint32_t)(now - s_alarmStart) >= ALARM_BLINK_TOTAL_MS)
 		{
 			led_r.Off(&led_r);
-			beep.On(&beep);                /* 闪烁结束，蜂鸣一次 */
+			/* beep.On(&beep); */            /* 已注释：收不到串口2(电表)回包报警时不再蜂鸣 */
 			s_alarmState = ALARM_BEEP;
 			s_alarmStart = now;
 		}
