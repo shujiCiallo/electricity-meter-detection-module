@@ -18,7 +18,7 @@
 #include "LED.h"
 #include "meter_switch.h"
 #include "meter_rx.h"
-/* #include "Beeper.h" */           /* 蜂鸣器相关调用已全部注释，恢复时取消注释 */
+#include "Beeper.h"
 #include <stdlib.h>
 #include <stdio.h>
 
@@ -55,7 +55,7 @@ static MeterSwitch_t meterSwitch;    /* 电表开关对象，命令帧经 USART2 发送 */
 static MeterRx_t meterRx;            /* 电表回包接收对象，USART2 中断接收 */
 static MeterData_t s_meterData;      /* 最新电表数据缓存（主循环 Take 后更新） */
 static uint8_t s_meterDataValid = 0; /* 1=已收到至少一帧有效数据 */
-/* static Beeper_t beep; */          /* 蜂鸣器(PC0)已停用：调用全部注释 */
+static Beeper_t beep;                /* 蜂鸣器(PC0)，三极管低电平导通：静音电平=高 */
 static volatile uint8_t s_alarmState = ALARM_IDLE;   /* 报警状态机，TIM 中断也会读取 */
 static uint32_t s_alarmStart = 0;    /* 当前报警阶段起始时刻 */
 static uint32_t s_alarmTick  = 0;    /* 红灯翻转时刻 */
@@ -197,7 +197,6 @@ void SmartMeter_Init(void)
 	printf("System boot, USART1 115200 ready\r\n");
 
 	OledOk = OLED_Check();                /* 检测 OLED 设备（I2C 应答探测） */
-	//srand(HAL_GetTick() ^ 0x20241008);   /* 随机种子 */
 
 	if (OledOk)
 	{
@@ -220,8 +219,7 @@ void SmartMeter_Init(void)
 	led_r.On(&led_r);                   /* LED_R default ON at power-up */
 	Led_Init(&led_g, LED_G_GPIO_Port, LED_G_Pin, LED_ACTIVE_LOW);
 	led_g.On(&led_g);                   /* LED_G default ON at power-up */
-	/* Beeper 初始化/设置占空比/读取占空比已注释 */
-	// Beeper_Init(&beep, BEEP_GPIO_Port, BEEP_Pin, BEEPER_ACTIVE_HIGH);
+	Beeper_Init(&beep, BEEP_GPIO_Port, BEEP_Pin, BEEPER_ACTIVE_LOW);  /* 硬件低电平导通(三极管)：有效/鸣叫=低，静音=高 */
 	// beep.SetDuty(&beep, BEEPER_DUTY_PERCENT);
 	// printf("Beeper: soft-PWM 10Hz(100ms), on 10ms, duty %u%%\r\n", (unsigned)beep.GetDuty(&beep));
 
