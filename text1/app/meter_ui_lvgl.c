@@ -43,6 +43,9 @@
 #define TXT_VALID    "\xE6\x9C\x89\xE6\x95\x88"
 #define TXT_INVALID  "\xE6\x97\xA0\xE6\x95\x88"
 #define TXT_COLON    "\xEF\xBC\x9A"
+#define TXT_BTN_ON   "\xE5\x90\x88\xE9\x97\xB8"   /* 合闸 */
+#define TXT_BTN_OFF  "\xE5\x88\x86\xE9\x97\xB8"   /* 分闸 */
+#define TXT_BTN_NONE "--"                         /* 数据无效 */
 
 /* 页面布局参数（OLED 128x64，16px 字体每行 16px） */
 #define PAGE_ROW_COUNT       3U
@@ -53,6 +56,8 @@
 #define PAGE_PAD_X           2
 #define PAGE_VALUE_GAP       1
 #define PAGE_CN_W            16    /* 16px 字体中文/全角字符宽度 */
+#define PAGE_BTN_W           36    /* 开关按钮宽度：两字 32px + 边框留白 */
+#define PAGE_BTN_H           16    /* 开关按钮高度：与一行文字齐平 */
 
 /* 每页三行的前缀文字（反色块内容） */
 static const char *const s_prefix[METER_UI_PAGE_MAX][PAGE_ROW_COUNT] =
@@ -70,10 +75,14 @@ typedef struct
     lv_obj_t *dots[METER_UI_PAGE_MAX]; /* 顶栏右侧 3 个页面指示方块 */
     lv_obj_t *rowName[PAGE_ROW_COUNT]; /* 三行前缀标签（反色） */
     lv_obj_t *rowValue[PAGE_ROW_COUNT];/* 三行数值标签（“：数字 单位”） */
+    lv_obj_t *switchBtn;               /* 页 2“开关”行最右状态按钮 */
+    lv_obj_t *switchBtnLabel;          /* 按钮内“合闸/分闸”文字 */
+    int8_t    btnShown;                /* 按钮已显示状态缓存（-1 未同步） */
 } MeterUiPage_t;
 
 static MeterUiPage_t s_pages[METER_UI_PAGE_MAX];
 static lv_style_t    s_style_inv;      /* 反色块样式：白底黑字 */
+static lv_style_t    s_style_btn;      /* 开关状态按钮：白框、0 圆角 */
 static uint8_t       s_lvglReady = 0U;
 
 /* 自定义 LVGL 事件码：按键翻页事件（Init 中注册） */
@@ -155,6 +164,18 @@ static void MeterUi_InitStyles(void)
     lv_style_set_pad_right(&s_style_inv, 1);
     lv_style_set_pad_top(&s_style_inv, 0);
     lv_style_set_pad_bottom(&s_style_inv, 0);
+
+    /* 开关状态按钮基础样式：0 圆角、1px 白框、黑底白字（默认分闸） */
+    lv_style_init(&s_style_btn);
+    lv_style_set_radius(&s_style_btn, 0);
+    lv_style_set_bg_color(&s_style_btn, lv_color_black());
+    lv_style_set_bg_opa(&s_style_btn, LV_OPA_COVER);
+    lv_style_set_text_color(&s_style_btn, lv_color_white());
+    lv_style_set_text_font(&s_style_btn, &lv_font_cn16);
+    lv_style_set_border_width(&s_style_btn, 1);
+    lv_style_set_border_color(&s_style_btn, lv_color_white());
+    lv_style_set_border_opa(&s_style_btn, LV_OPA_COVER);
+    lv_style_set_pad_all(&s_style_btn, 0);
 }
 
 /* 创建反色标签（白底黑字），用于顶栏标题与每行前缀 */
@@ -219,6 +240,43 @@ static lv_obj_t *MeterPage_CreateDot(lv_obj_t *parent,
     return dot;
 }
 
+/* 创建第 2 页“开关”行最右侧状态按钮（36x16px，与一行文字齐高） */
+static void MeterPage_CreateSwitchBtn(MeterUiPage_t *pg)
+{
+    lv_obj_t *btn;
+    lv_obj_t *label;
+
+    if (pg == NULL || pg->scr == NULL)
+    {
+        return;
+    }
+
+    btn = lv_btn_create(pg->scr);
+    if (btn == NULL)
+    {
+        return;
+    }
+    lv_obj_add_style(btn, &s_style_btn, 0);
+    lv_obj_set_size(btn, PAGE_BTN_W, PAGE_BTN_H);
+    lv_obj_set_pos(btn, (lv_coord_t)(128 - PAGE_PAD_X - PAGE_BTN_W), PAGE_ROW_Y(0));
+    lv_obj_clear_flag(btn, LV_OBJ_FLAG_SCROLLABLE);
+
+    label = lv_label_create(btn);
+    if (label == NULL)
+    {
+        return;
+    }
+    lv_obj_add_style(label, &ui_style_text, 0);
+    lv_obj_set_size(label, PAGE_BTN_W - 2, PAGE_BTN_H);
+    lv_obj_center(label);
+    lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_text(label, TXT_BTN_NONE);
+
+    pg->switchBtn = btn;
+    pg->switchBtnLabel = label;
+    pg->btnShown = -1;
+}
+
 /* 创建一个 page 对象：顶栏 + 三行数据标签，并注册按键翻页事件 */
 static void MeterPage_Create(MeterUiPage_t *pg, MeterUi_t *ui, uint8_t pageIdx)
 {
@@ -260,6 +318,12 @@ static void MeterPage_Create(MeterUiPage_t *pg, MeterUi_t *ui, uint8_t pageIdx)
 
         pg->rowName[row]  = MeterPage_CreateInvLabel(pg->scr, name, PAGE_PAD_X, y);
         pg->rowValue[row] = MeterPage_CreateValueLabel(pg->scr, valueX, y);
+    }
+
+    /* 第 2 页“开关”行最右侧创建开关状态按钮 */
+    if (pageIdx == METER_UI_PAGE_ALARM)
+    {
+        MeterPage_CreateSwitchBtn(pg);
     }
 }
 
@@ -402,6 +466,55 @@ static uint8_t MeterPage_SetValue(MeterUiPage_t *pg, uint8_t row, const char *te
     return 1U;
 }
 
+/* 按电表开关状态刷新按钮：合闸反色(白底黑字)、分闸黑底白字、无效 -- */
+static uint8_t MeterPage_SetSwitchBtn(MeterUiPage_t *pg, uint8_t dataValid,
+                                      const MeterData_t *data)
+{
+    int8_t state;
+    const char *text;
+    lv_color_t bg;
+    lv_color_t fg;
+
+    if (pg == NULL || pg->switchBtn == NULL || pg->switchBtnLabel == NULL)
+    {
+        return 0U;
+    }
+
+    if (!(dataValid && data != NULL))
+    {
+        state = 0;
+        text  = TXT_BTN_NONE;
+        bg    = lv_color_black();
+        fg    = lv_color_white();
+    }
+    else if (data->SwitchState != 0U)
+    {
+        state = 2;
+        text  = TXT_BTN_ON;
+        bg    = lv_color_white();
+        fg    = lv_color_black();
+    }
+    else
+    {
+        state = 1;
+        text  = TXT_BTN_OFF;
+        bg    = lv_color_black();
+        fg    = lv_color_white();
+    }
+
+    if (state == pg->btnShown)
+    {
+        return 0U;
+    }
+    pg->btnShown = state;
+
+    lv_obj_set_style_bg_color(pg->switchBtn, bg, 0);
+    lv_obj_set_style_text_color(pg->switchBtn, fg, 0);
+    lv_obj_set_style_text_color(pg->switchBtnLabel, fg, 0);
+    lv_label_set_text(pg->switchBtnLabel, text);
+    return 1U;
+}
+
 static void MeterUi_Show_Impl(MeterUi_t *self, const MeterData_t *data,
                               uint8_t dataValid, uint8_t alarmActive)
 {
@@ -434,6 +547,15 @@ static void MeterUi_Show_Impl(MeterUi_t *self, const MeterData_t *data,
     {
         MeterPage_FormatValue(page, row, data, dataValid, alarmActive, buf, sizeof(buf));
         if (MeterPage_SetValue(pg, row, buf))
+        {
+            changed = 1U;
+        }
+    }
+
+    /* 第 2 页：同步“开关”行最右按钮状态 */
+    if (page == METER_UI_PAGE_ALARM)
+    {
+        if (MeterPage_SetSwitchBtn(pg, dataValid, data))
         {
             changed = 1U;
         }
