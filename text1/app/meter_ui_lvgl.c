@@ -24,6 +24,7 @@
 
 #include "lv_port_disp.h"
 #include "OLED.h"
+#include "main.h"
 #include "ui.h"
 #include "ui_styles.h"
 #include <stdio.h>
@@ -427,6 +428,8 @@ static void MeterPage_Create(MeterUiPage_t *pg, MeterUi_t *ui, uint8_t pageIdx)
     }
 }
 
+static uint8_t MeterUi_LedGOn(void);   /* 读取合闸绿灯 LED_G 状态（1=亮/合闸） */
+
 /* 生成某页某行的数值文本（以半角冒号开头，格式“:数字 单位”） */
 static void MeterPage_FormatValue(uint8_t page, uint8_t row,
                                   const MeterData_t *data,
@@ -527,9 +530,9 @@ static void MeterPage_FormatValue(uint8_t page, uint8_t row,
         break;
 
     case 2U:
-        if (row == 0U)             /* 开关状态 */
+        if (row == 0U)             /* 开关状态：跟随合闸指示绿灯（亮=ON，灭=OFF） */
         {
-            uint8_t sw = (valid && data->SwitchState != 0U) ? 1U : 0U;
+            uint8_t sw = MeterUi_LedGOn();
             snprintf(buf, size, TXT_COLON "%s", sw ? "ON" : "OFF");
         }
         else if (row == 1U)        /* 报警状态 */
@@ -566,9 +569,14 @@ static uint8_t MeterPage_SetValue(MeterUiPage_t *pg, uint8_t row, const char *te
     return 1U;
 }
 
-/* 按电表开关状态同步拨动开关：合闸 CHECKED（拨块右移），分闸/无效回左 */
-static uint8_t MeterPage_SetSwitchSw(MeterUiPage_t *pg, uint8_t dataValid,
-                                     const MeterData_t *data)
+/* 读取合闸指示绿灯状态：LED_G 低电平点亮，亮=合闸(1)、灭=分闸(0) */
+static uint8_t MeterUi_LedGOn(void)
+{
+    return (HAL_GPIO_ReadPin(LED_G_GPIO_Port, LED_G_Pin) == GPIO_PIN_RESET) ? 1U : 0U;
+}
+
+/* 按合闸指示绿灯同步拨动开关：亮 CHECKED（拨块右移），灭回左 */
+static uint8_t MeterPage_SetSwitchSw(MeterUiPage_t *pg)
 {
     int8_t state;
 
@@ -577,7 +585,7 @@ static uint8_t MeterPage_SetSwitchSw(MeterUiPage_t *pg, uint8_t dataValid,
         return 0U;
     }
 
-    state = ((dataValid && data != NULL) && (data->SwitchState != 0U)) ? 1 : 0;
+    state = (MeterUi_LedGOn() != 0U) ? 1 : 0;
     if (state == pg->swShown)
     {
         return 0U;
@@ -640,10 +648,10 @@ static void MeterUi_Show_Impl(MeterUi_t *self, const MeterData_t *data,
         }
     }
 
-    /* 第 2 页：同步“开关”行最右侧拨动开关状态 */
+    /* 第 2 页：同步“开关”行最右侧拨动开关状态（跟随合闸指示绿灯） */
     if (page == METER_UI_PAGE_ALARM)
     {
-        if (MeterPage_SetSwitchSw(pg, dataValid, data))
+        if (MeterPage_SetSwitchSw(pg))
         {
             changed = 1U;
         }

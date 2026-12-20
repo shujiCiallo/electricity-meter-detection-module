@@ -2,6 +2,7 @@
   ******************************************************************************
   * @file    meter_limit.c
   * @brief   过压/过流越限检测实现（迟滞比较，避免阈值附近频繁抖动）
+  *          过流按有功功率判定：>16.0W 触发，<15.0W 恢复
   ******************************************************************************
   */
 #include "meter_limit.h"
@@ -16,22 +17,22 @@ static void MeterLimit_Init_Impl(MeterLimit_t *self)
 {
     self->OverVoltageTrip  = METER_LIMIT_OV_TRIP_V;
     self->OverVoltageClear = METER_LIMIT_OV_CLEAR_V;
-    self->OverCurrentTrip  = METER_LIMIT_OC_TRIP_A;
-    self->OverCurrentClear = METER_LIMIT_OC_CLEAR_A;
+    self->OverPowerTrip    = METER_LIMIT_OC_TRIP_W;
+    self->OverPowerClear   = METER_LIMIT_OC_CLEAR_W;
     self->Flags = 0U;
 }
 
 /* 输入一帧有效电表数据，按"触发阈值"与"恢复回差"更新越限状态
-   先把电压/电流按显示分辨率取整（0.1V / 0.01A）再做整数比较，
-   避免 float 乘法误差导致 250.0V 等边界值误触发或漏触发 */
-static uint8_t MeterLimit_Update_Impl(MeterLimit_t *self, float voltage, float current)
+   先把电压/功率按显示分辨率取整（0.1V / 0.1W）再做整数比较，
+   避免 float 乘法误差导致 250.0V / 16.0W 等边界值误触发或漏触发 */
+static uint8_t MeterLimit_Update_Impl(MeterLimit_t *self, float voltage, float power)
 {
-    uint32_t v10  = (uint32_t)(voltage * 10.0f  + 0.5f);   /* 电压 0.1V 单位 */
-    uint32_t c100 = (uint32_t)(current * 100.0f + 0.5f);   /* 电流 0.01A 单位 */
-    uint32_t ovt  = (uint32_t)(self->OverVoltageTrip  * 10.0f  + 0.5f);
-    uint32_t ovc  = (uint32_t)(self->OverVoltageClear * 10.0f  + 0.5f);
-    uint32_t oct  = (uint32_t)(self->OverCurrentTrip  * 100.0f + 0.5f);
-    uint32_t occ  = (uint32_t)(self->OverCurrentClear * 100.0f + 0.5f);
+    uint32_t v10  = (uint32_t)(voltage * 10.0f + 0.5f);   /* 电压 0.1V 单位 */
+    uint32_t w10  = (uint32_t)(power   * 10.0f + 0.5f);   /* 功率 0.1W 单位 */
+    uint32_t ovt  = (uint32_t)(self->OverVoltageTrip * 10.0f + 0.5f);
+    uint32_t ovc  = (uint32_t)(self->OverVoltageClear * 10.0f + 0.5f);
+    uint32_t oct  = (uint32_t)(self->OverPowerTrip   * 10.0f + 0.5f);
+    uint32_t occ  = (uint32_t)(self->OverPowerClear  * 10.0f + 0.5f);
     bool overVoltage = ((self->Flags & METER_LIMIT_FLAG_OV) != 0U) ? true : false;
     bool overCurrent = ((self->Flags & METER_LIMIT_FLAG_OC) != 0U) ? true : false;
 
@@ -52,14 +53,14 @@ static uint8_t MeterLimit_Update_Impl(MeterLimit_t *self, float voltage, float c
 
     if (!overCurrent)
     {
-        if (c100 > oct)
+        if (w10 > oct)
         {
-            overCurrent = true;              /* 超过触发阈值：进入过流报警 */
+            overCurrent = true;              /* 超过 16.0W：进入过流报警阶段 */
         }
     }
     else
     {
-        if (c100 < occ)
+        if (w10 < occ)
         {
             overCurrent = false;             /* 低于恢复阈值：解除过流报警 */
         }
@@ -92,8 +93,8 @@ void MeterLimit_Init(MeterLimit_t *limit)
 {
     limit->OverVoltageTrip  = METER_LIMIT_OV_TRIP_V;
     limit->OverVoltageClear = METER_LIMIT_OV_CLEAR_V;
-    limit->OverCurrentTrip  = METER_LIMIT_OC_TRIP_A;
-    limit->OverCurrentClear = METER_LIMIT_OC_CLEAR_A;
+    limit->OverPowerTrip    = METER_LIMIT_OC_TRIP_W;
+    limit->OverPowerClear   = METER_LIMIT_OC_CLEAR_W;
     limit->Flags            = 0U;
 
     limit->Init     = MeterLimit_Init_Impl;

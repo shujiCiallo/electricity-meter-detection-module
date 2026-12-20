@@ -49,7 +49,7 @@ static MeterLimit_t meterLimit;       /* 过压/过流越限检测对象 */
 static Sound_t      sound;            /* 提示音与报警节拍对象 */
 static Watchdog_t   watchdog;         /* 独立看门狗对象 */
 static Lora_t       lora;             /* LoRa 模块对象(UART5 PC12/PD2) */
-static LoraReport_t loraReport;       /* LoRa 210 协议上报对象 */
+static LoraReport_t loraReport;       /* LoRa 上报对象（支持 210/220 协议，默认 220） */
 static MeterData_t  s_meterData;      /* 最新电表数据缓存（含原始帧，供上报） */
 static uint8_t      s_meterDataValid = 0;  /* 1=已收到至少一帧有效数据 */
 static Beeper_t     beep;             /* 蜂鸣器(PC0)，三极管低电平导通：静音电平=高 */
@@ -123,19 +123,19 @@ void SmartMeter_Init(void)
 	}
 
 	MeterAlarm_Init(&meterAlarm, &led_r);   /* 故障/越限报警状态机对象，绑定报警红灯 */
-	MeterLimit_Init(&meterLimit);           /* 过压/过流检测对象（编译期阈值+回差） */
+	MeterLimit_Init(&meterLimit);           /* 过压/过流(功率)检测对象（编译期阈值+回差） */
 	{
 		uint32_t ovt = (uint32_t)(METER_LIMIT_OV_TRIP_V * 10.0f + 0.5f);
 		uint32_t ovc = (uint32_t)(METER_LIMIT_OV_CLEAR_V * 10.0f + 0.5f);
-		uint32_t oct = (uint32_t)(METER_LIMIT_OC_TRIP_A * 100.0f + 0.5f);
-		uint32_t occ = (uint32_t)(METER_LIMIT_OC_CLEAR_A * 100.0f + 0.5f);
+		uint32_t oct = (uint32_t)(METER_LIMIT_OC_TRIP_W * 10.0f + 0.5f);
+		uint32_t occ = (uint32_t)(METER_LIMIT_OC_CLEAR_W * 10.0f + 0.5f);
 
-		printf("Limit thresholds%s: OV >%u.%uV clear <%u.%uV, OC >%u.%02uA clear <%u.%02uA\r\n",
+		printf("Limit thresholds%s: OV >%u.%uV clear <%u.%uV, OC(power) >%u.%uW clear <%u.%uW\r\n",
 		       (METER_LIMIT_TEST_MODE != 0U) ? " [TEST]" : "",
 		       (unsigned)(ovt / 10U), (unsigned)(ovt % 10U),
 		       (unsigned)(ovc / 10U), (unsigned)(ovc % 10U),
-		       (unsigned)(oct / 100U), (unsigned)(oct % 100U),
-		       (unsigned)(occ / 100U), (unsigned)(occ % 100U));
+		       (unsigned)(oct / 10U), (unsigned)(oct % 10U),
+		       (unsigned)(occ / 10U), (unsigned)(occ % 10U));
 	}
 
 	/* LoRa 上报：UART5 已由 main() 中 MX_UART5_Init() 初始化（115200-8-N-1） */
@@ -143,8 +143,9 @@ void SmartMeter_Init(void)
 	LoraReport_Init(&loraReport, &lora);
 	s_meterDataValid  = 0U;
 	s_lastReportTick  = HAL_GetTick();
-	printf("LoRa ready: UART5 115200-8N1, node 0x%02X, report %us\r\n",
-	       (unsigned)loraReport.NodeAddr, (unsigned)(LORA_REPORT_PERIOD_MS / 1000U));
+	printf("LoRa ready: UART5 115200-8N1, protocol %s, report %us\r\n",
+	       (loraReport.Protocol == LORA_REPORT_PROTOCOL_220) ? "220" : "210",
+	       (unsigned)(LORA_REPORT_PERIOD_MS / 1000U));
 
 	meterUi.SetPage(&meterUi, 0U, &s_meterData, s_meterDataValid, SmartMeter_AlarmActive());
 
@@ -212,6 +213,7 @@ void SmartMeter_ProcessKeys(void)
 			{
 				led_g.Off(&led_g);        /* 绿灯灭=分闸 */
 			}
+			SmartMeter_ShowCurrentPage(); /* 绿灯变化后立即刷新 OLED 开关状态 */
 			sound.PlaySwitchAck(&sound);  /* 拉合闸动作确认音：短-短两声 */
 			printf("SW3 pressed -> meter switch %s\r\n", on ? "ON" : "OFF");
 		}
@@ -334,7 +336,7 @@ void SmartMeter_PollMeterData(void)
 
 	meterUi.Poll(&meterUi);              /* 推进 OLED DMA 刷新（发送完成后补发挂起帧） */
 
-	/* 每 3 秒发一次读请求；只有当前没有未完成的请求时才重新起算 10s 超时 */
+	/* 每 3 秒发一次读请求；只有当前没有未完成的请求时才重新起算 4s 超时 */
 	if ((uint32_t)(now - lastRequest) >= METER_POLL_PERIOD_MS)
 	{
 		lastRequest = now;
@@ -368,8 +370,8 @@ void SmartMeter_PollMeterData(void)
 
 		meterAlarm.DataReceived(&meterAlarm);   /* 收到有效帧：清除等待与通讯故障 */
 
-		/* 过压/过流越限检测（带迟滞），结果交给报警状态机统一驱动红灯/声音 */
-		flags = meterLimit.Update(&meterLimit, data.Voltage, data.Current);
+		/* 过压/过流(功率>16W)越限检测（带迟滞），结果交给报警状态机统一驱动红灯/声音 */
+		flags = meterLimit.Update(&meterLimit, data.Voltage, data.Power);
 		meterAlarm.SetLimit(&meterAlarm, (flags != 0U) ? true : false);
 
 		if ((prevComm != 0U) && !meterAlarm.IsCommFault(&meterAlarm))
@@ -385,7 +387,7 @@ void SmartMeter_PollMeterData(void)
 		}
 		else if ((flags == 0U) && (prevLimit != 0U))
 		{
-			printf("Alarm cleared: voltage/current back in range\r\n");
+			printf("Alarm cleared: voltage/power back in range\r\n");
 		}
 
 		{
@@ -415,8 +417,10 @@ void SmartMeter_PollMeterData(void)
 		{
 			if (loraReport.SendFrame(&loraReport, s_meterData.Raw))
 			{
-				printf("LoRa report sent (%u bytes, node 0x%02X)\r\n",
-				       (unsigned)LORA_REPORT_FRAME_LEN, (unsigned)loraReport.NodeAddr);
+				printf("LoRa report sent (%u bytes, protocol %s)\r\n",
+				       (unsigned)((loraReport.Protocol == LORA_REPORT_PROTOCOL_220) ?
+				                  LORA_REPORT_FRAME_LEN_220 : LORA_REPORT_FRAME_LEN_210),
+				       (loraReport.Protocol == LORA_REPORT_PROTOCOL_220) ? "220" : "210");
 			}
 			else
 			{
@@ -425,7 +429,7 @@ void SmartMeter_PollMeterData(void)
 		}
 	}
 
-	/* 报警状态机：非阻塞推进（10s 超时、红灯闪烁）；通讯故障成立时强制跳报警页 */
+	/* 报警状态机：非阻塞推进（4s 超时、红灯闪烁）；通讯故障成立时强制跳报警页 */
 	alarmEvt = meterAlarm.Poll(&meterAlarm, now);
 	if (alarmEvt == METER_ALARM_EVT_PAGE)
 	{

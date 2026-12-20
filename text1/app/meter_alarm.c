@@ -7,7 +7,7 @@
   */
 #include "meter_alarm.h"
 
-/* 读请求发出：只有当前没有未完成等待时才重新起算 10s 超时 */
+/* 读请求发出：只有当前没有未完成等待时才重新起算 4s 超时 */
 static void MeterAlarm_RequestSent_Impl(MeterAlarm_t *self, uint32_t now)
 {
     if (!self->Pending)
@@ -30,14 +30,14 @@ static void MeterAlarm_SetLimit_Impl(MeterAlarm_t *self, bool active)
     self->LimitAlarm = active ? 1U : 0U;
 }
 
-/* 非阻塞推进：10s 超时判定 + 红灯按当前报警模式闪烁/熄灭 */
+/* 非阻塞推进：4s 超时判定 + 红灯按当前报警模式闪烁/熄灭 */
 static MeterAlarmEvent_t MeterAlarm_Poll_Impl(MeterAlarm_t *self, uint32_t now)
 {
     MeterAlarmEvent_t evt = METER_ALARM_EVT_NONE;
     MeterAlarmOutput_t mode;
     uint32_t period;
 
-    /* 1) 通讯超时：从第一次未回应的读请求起算 10s，成立后保持到收到有效帧 */
+    /* 1) 通讯超时：从第一次未回应的读请求起算 4s，成立后保持到收到有效帧 */
     if (!self->CommFault && self->Pending &&
         (uint32_t)(now - self->RequestTick) >= METER_ALARM_TIMEOUT_MS)
     {

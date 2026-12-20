@@ -2,7 +2,7 @@
   ******************************************************************************
   * @file    meter_alarm.h
   * @brief   电表故障报警状态机（从 smart_meter.c 拆出的报警模块）
-  *          1) 通讯故障：发出读命令后 10s 无回包 -> CommFault=1
+  *          1) 通讯故障：发出读命令后 4s 无回包 -> CommFault=1
   *             红灯 LED_R 慢闪(0.4s 翻转)，恢复收到有效帧后自动清除
   *          2) 过压/过流越限：由 meter_limit 检测后经 SetLimit() 传入
   *             红灯 LED_R 快闪(0.15s 翻转)，越限解除后自动清除
@@ -17,7 +17,7 @@
 #include <stdint.h>
 
 /* 报警时序参数（ms） */
-#define METER_ALARM_TIMEOUT_MS        10000U   /* 发读指令后 10s 无回包即通讯故障 */
+#define METER_ALARM_TIMEOUT_MS        4000U    /* 发读指令后 4s 无回包即通讯故障 */
 #define METER_ALARM_COMM_BLINK_MS       400U   /* 通讯故障：红灯每 0.4s 翻转（慢闪） */
 #define METER_ALARM_LIMIT_BLINK_MS      150U   /* 过压/过流：红灯每 0.15s 翻转（快闪） */
 

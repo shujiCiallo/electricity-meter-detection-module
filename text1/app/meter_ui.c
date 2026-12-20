@@ -80,7 +80,7 @@ static void Page_Alarm(const MeterData_t *data, uint8_t alarmActive)
 	OLED_ShowString(1, 1, "Meter Status");
 	if (alarmActive)
 	{
-		OLED_ShowString(2, 1, "error");      /* 10s 无回包报警 */
+		OLED_ShowString(2, 1, "error");      /* 4s 无回包报警 */
 	}
 	else
 	{
